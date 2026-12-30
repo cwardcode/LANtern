@@ -3,12 +3,13 @@ import json
 import os
 import subprocess
 import sys
+import zipfile
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config, profiles
+from app import config, profiles, slicer
 from app.main import app
 from app.providers.base import ModelSummary
 from app.providers.makerworld import MakerWorldProvider
@@ -200,3 +201,16 @@ def test_makerworld_search_maps_results_and_filters_nsfw(monkeypatch):
     assert seen[0] == {"keyword": "clip", "limit": "20", "offset": "20", "orderBy": "likeCount"}
     assert len(asyncio.run(search("", sort="newest", nsfw=True))) == 2
     assert seen[1]["orderBy"] == "newUploads"
+
+
+def test_sanitize_3mf_drops_auto_values(tmp_path):
+    model = tmp_path / "m.3mf"
+    settings = {"raft_first_layer_expansion": "-1", "ironing_fan_speed": ["-1"], "wall_loops": "2"}
+    with zipfile.ZipFile(model, "w") as z:
+        z.writestr(slicer.PROJECT_SETTINGS, json.dumps(settings))
+        z.writestr("3D/3dmodel.model", "<model/>")
+    out = slicer.sanitize_3mf(model, tmp_path / "clean.3mf")
+    with zipfile.ZipFile(out) as z:
+        assert json.loads(z.read(slicer.PROJECT_SETTINGS)) == {"wall_loops": "2"}
+        assert z.read("3D/3dmodel.model") == b"<model/>"
+    assert slicer.sanitize_3mf(out, tmp_path / "again.3mf") == out

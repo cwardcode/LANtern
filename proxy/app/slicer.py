@@ -1,5 +1,7 @@
 import asyncio
+import json
 import shutil
+import zipfile
 from pathlib import Path
 
 from . import config, profiles
@@ -7,6 +9,36 @@ from . import config, profiles
 
 class SliceError(RuntimeError):
     pass
+
+
+PROJECT_SETTINGS = "Metadata/project_settings.config"
+
+
+def _is_auto(value) -> bool:
+    values = value if isinstance(value, list) else [value]
+    return bool(values) and all(str(v) == "-1" for v in values)
+
+
+def sanitize_3mf(model: Path, dest: Path) -> Path:
+    """Drop Bambu Studio's "-1" (auto) settings, which OrcaSlicer rejects as out of range.
+
+    Returns the original path if nothing needs changing.
+    """
+    if model.suffix.lower() != ".3mf":
+        return model
+    try:
+        with zipfile.ZipFile(model) as src:
+            settings = json.loads(src.read(PROJECT_SETTINGS))
+            cleaned = {k: v for k, v in settings.items() if not _is_auto(v)}
+            if len(cleaned) == len(settings):
+                return model
+            with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as out:
+                for item in src.infolist():
+                    data = json.dumps(cleaned) if item.filename == PROJECT_SETTINGS else src.read(item)
+                    out.writestr(item.filename, data)
+    except (KeyError, ValueError, zipfile.BadZipFile):
+        return model  # no project settings, or unreadable: let OrcaSlicer report it
+    return dest
 
 
 async def slice_model(model: Path, outdir: Path, machine: str, process: str, filaments: list[str],
@@ -30,7 +62,7 @@ async def slice_model(model: Path, outdir: Path, machine: str, process: str, fil
         "--export-3mf", out_name,
         "--load-settings", f"{m};{p}",
         "--load-filaments", ";".join(str(f) for f in fl),
-        str(model),
+        str(await asyncio.to_thread(sanitize_3mf, model, work / model.name)),
     ]
     proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
     try:
