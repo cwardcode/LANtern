@@ -1,0 +1,32 @@
+name: iOS
+
+# Manual or PR-only: macOS runner minutes are expensive on private repositories.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ["ios/**", ".github/workflows/ios.yml"]
+  push:
+    branches: [ios-ci]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kit tests
+        run: swift test
+      - name: Generate project
+        run: brew install xcodegen && xcodegen
+      - name: Build app and widget for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild -project LANtern.xcodeproj -scheme LANtern \
+            -destination 'generic/platform=iOS Simulator' \
+            build CODE_SIGNING_ALLOWED=NO 2>&1 | tee build.log | grep -E "error:|warning: .*\.swift|BUILD" || { tail -40 build.log; exit 1; }
