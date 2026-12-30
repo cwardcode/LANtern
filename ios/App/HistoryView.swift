@@ -128,8 +128,10 @@ struct VideoSheet: View {
 /// Pick a model file from Files (e.g. downloaded from MakerWorld), slice it, and print.
 struct ImportView: View {
     @EnvironmentObject var store: AppStore
-    var title = ""
+    /// Set when the file was downloaded from a search result.
+    var model: ModelSummary?
     @State var file: URL?
+    var downloaded = false
     @State private var zipNames: [String] = []
     @State private var picking = false
     @State private var material = "PLA"
@@ -150,8 +152,10 @@ struct ImportView: View {
         ScrollView {
             VStack(spacing: 16) {
                 Card(title: "Import a model", icon: "square.and.arrow.down") {
-                    Text("Choose an .stl, .3mf, .step or .zip file, or download one with the browser on the Models tab.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    if !downloaded {
+                        Text("Choose an .stl, .3mf, .step or .zip file, or download one with the browser on the Models tab.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     Picker("Material", selection: $material) {
                         ForEach(PrintView.materials, id: \.self) { Text($0) }
                     }
@@ -164,27 +168,33 @@ struct ImportView: View {
                         }
                         .buttonStyle(.borderedProminent)
                     }
-                    Button { picking = true } label: {
-                        Label("Choose file…", systemImage: "doc.badge.plus").frame(maxWidth: .infinity).padding(.vertical, 6)
+                    if !downloaded {
+                        Button { picking = true } label: {
+                            Label("Choose file…", systemImage: "doc.badge.plus").frame(maxWidth: .infinity).padding(.vertical, 6)
+                        }
+                        .buttonStyle(.bordered)
                     }
-                    .buttonStyle(.bordered)
                 }
                 if let status { Card { HStack { if !done { ProgressView() }; Text(status) } } }
                 if let job, !done {
                     Card(title: "Assign filaments", icon: "square.stack.3d.up.fill") {
                         MappingEditor(usage: job.filamentInfo, mapping: $mapping, trays: trays)
+                        ForEach(store.inventory.shortfalls(usage: job.filamentInfo, mapping: mapping)) { sp in
+                            Label("\(sp.name) may run out (\(Int(sp.remainingGrams)) g left)", systemImage: "exclamationmark.triangle.fill")
+                                .font(.footnote).foregroundStyle(.orange)
+                        }
                         PrintOptionsEditor(options: $options)
                         Button { Task { await start(job) } } label: {
                             Label("Start print", systemImage: "play.fill").frame(maxWidth: .infinity).padding(.vertical, 6)
                         }
-                        .buttonStyle(.borderedProminent).tint(.accentGreen)
+                        .buttonStyle(.borderedProminent).tint(.accentGreen).disabled(hasDuplicateSlots)
                     }
                 }
             }
             .padding()
         }
         .screenBackground()
-        .navigationTitle("Import")
+        .navigationTitle(downloaded ? "Print" : "Import")
         .fileImporter(isPresented: $picking, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
             if case .success(let urls) = result, let url = urls.first {
                 file = url
@@ -197,6 +207,11 @@ struct ImportView: View {
                 Button(member) { if let file { Task { await slice(file, member: member) } } }
             }
         }
+    }
+
+    var hasDuplicateSlots: Bool {
+        let real = mapping.filter { $0 != PrinterCommand.externalSpool }
+        return Set(real).count != real.count
     }
 
     func slice(_ url: URL, member: String = "") async {
@@ -213,7 +228,7 @@ struct ImportView: View {
                                                 supports: supportsOn ? supports : nil,
                                                 bedType: SliceOptionsEditor.selectedPlate)
             var j = try await proxy.importFile(name: name, data: data, filaments: [PrintView.profile(for: material)],
-                                               options: opts, title: title, member: member)
+                                               options: opts, title: model?.title ?? "", member: member)
             while !["done", "failed"].contains(j.state) {
                 try await Task.sleep(for: .seconds(2))
                 j = try await proxy.job(j.id)
@@ -237,8 +252,8 @@ struct ImportView: View {
         do {
             status = "Uploading to printer…"
             let up = try await proxy.upload(jobId: job.id, printerIP: store.printerIP, accessCode: store.accessCode)
-            guard store.launch(PrintRecord(title: job.title, source: "import", sdPath: up.remoteName,
-                                           md5: up.md5, filaments: job.filamentInfo), mapping: mapping, options: options) else {
+            guard store.launch(PrintRecord(title: job.title, source: model?.provider ?? "import", sdPath: up.remoteName,
+                                           md5: up.md5, thumbnail: model?.thumbnail, filaments: job.filamentInfo), mapping: mapping, options: options) else {
                 status = store.lastError ?? "Unable to send the print request"
                 return
             }

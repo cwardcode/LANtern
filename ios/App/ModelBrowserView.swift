@@ -16,12 +16,12 @@ struct BrowserSite: Identifiable {
 
 /// A plain web browser: the user signs in and passes any site checks, and downloads go to the slicer.
 struct ModelBrowserView: View {
-    var title = ""
+    var model: ModelSummary?
     @Environment(\.dismiss) private var dismiss
     @StateObject private var browser: ModelBrowser
 
-    init(start: URL, title: String = "") {
-        self.title = title
+    init(start: URL, model: ModelSummary? = nil) {
+        self.model = model
         _browser = StateObject(wrappedValue: ModelBrowser(start: start))
     }
 
@@ -41,7 +41,7 @@ struct ModelBrowserView: View {
                         Button { browser.current.reload() } label: { Label("Reload", systemImage: "arrow.clockwise") }
                     }
                 }
-                .navigationDestination(item: $browser.file) { ImportView(title: title, file: $0) }
+                .navigationDestination(item: $browser.file) { ImportView(model: model, file: $0, downloaded: true) }
                 .alert("Download", isPresented: Binding(get: { browser.message != nil },
                                                         set: { if !$0 { browser.message = nil } })) {
                     Button("OK", role: .cancel) {}

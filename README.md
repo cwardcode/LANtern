@@ -106,8 +106,8 @@ Settings tab:
 4. **Save & reconnect**. The Printer tab should show *Connected*.
 
 ### 4. Print a model
-Models → pick a model → choose file, material and build plate → **Slice model** → check the filament assignments →
-**Start print**. Models that are already sliced `.gcode.3mf` skip slicing.
+Models → pick a model → **Download from website** → tap the site's download button → choose material and
+build plate → **Slice** → check the filament assignments → **Start print**. Models that are already sliced `.gcode.3mf` skip slicing.
 The app reports **Print request sent**, not confirmation: check the printer's screen or status
 to verify it actually started. History and estimated inventory deductions occur when the request
 is sent, even if the printer subsequently rejects it.
