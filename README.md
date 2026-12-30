@@ -84,12 +84,19 @@ open LANtern.xcodeproj
 ```
 Don't run a build made with `CODE_SIGNING_ALLOWED=NO`: it can't use the Keychain, so the access code is
 forgotten on restart.
-In Xcode: select the **LANtern** target → *Signing & Capabilities* → pick your Team and set a unique bundle
-identifier → plug in the iPhone (enable *Developer Mode* in iOS Settings → Privacy & Security) → choose it as
-the run destination → **Run**. With a free Apple ID the app must be re-installed every 7 days.
+Set your team when generating, so it survives the next `xcodegen`: `DEVELOPMENT_TEAM=YOURTEAMID xcodegen`
+(or pick it in *Signing & Capabilities* for both targets). If you aren't the repo owner, replace
+`com.cwardcode.lantern` in `ios/project.yml` with your own identifier, including the app group and widget ID.
+Plug in the iPhone, enable *Developer Mode* (iOS Settings → Privacy & Security), choose it as the run
+destination and press **Run**. With a free Apple ID the app must be re-installed every 7 days.
+
+Signing problems:
+- *PLA Update available*: accept the latest agreement at developer.apple.com/account.
+- *Profile doesn't match the application-groups entitlement*: in *Signing & Capabilities*, under App Groups,
+  tick the group (or press ↻) for both targets.
 On first launch, allow **Local Network** access and notifications.
 
-**Live Activity / widget**: the project includes a `LANternWidgets` extension (lock-screen Live Activity and a home-screen widget). Select the *LANternWidgets* target and set the same Team. The Live Activity updates while the app is running (background updates would need APNs). The home-screen widget needs an **App Group** (`group.<your bundle id>`) added to both targets in *Signing & Capabilities*, which may require a paid developer account; without it the Live Activity works but the widget shows "Open LANtern".
+**Live Activity / widget**: the project includes a `LANternWidgets` extension (lock-screen Live Activity and a home-screen widget). The Live Activity updates while the app is running (background updates would need APNs). The home-screen widget shares data through the App Group `group.com.cwardcode.lantern`, which may require a paid developer account; with a free Apple ID remove the two `entitlements` blocks from `project.yml` (the widget then shows "Open LANtern").
 
 ### 3. Configure the app
 Settings tab:

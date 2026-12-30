@@ -1,10 +1,13 @@
 name: LANtern
 options:
-  bundleIdPrefix: dev.lantern
+  bundleIdPrefix: com.cwardcode
   deploymentTarget: { iOS: "17.0" }
 packages:
   LANternKit: { path: . }
   CocoaMQTT: { url: https://github.com/emqx/CocoaMQTT, from: 2.1.6 }
+settings:
+  base:
+    DEVELOPMENT_TEAM: ${DEVELOPMENT_TEAM}
 targets:
   LANtern:
     type: application
@@ -14,6 +17,13 @@ targets:
       - package: LANternKit
       - package: CocoaMQTT
       - target: LANternWidgets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cwardcode.lantern
+    entitlements:
+      path: App/LANtern.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.cwardcode.lantern]
     info:
       path: App/Info.plist
       properties:
@@ -25,6 +35,10 @@ targets:
     type: app-extension
     platform: iOS
     sources: [Widgets, Shared]
+    entitlements:
+      path: Widgets/LANternWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.cwardcode.lantern]
     info:
       path: Widgets/Info.plist
       properties:
@@ -32,4 +46,4 @@ targets:
         NSExtension: { NSExtensionPointIdentifier: com.apple.widgetkit-extension }
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.lantern.LANtern.widgets
+        PRODUCT_BUNDLE_IDENTIFIER: com.cwardcode.lantern.widgets

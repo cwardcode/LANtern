@@ -27,6 +27,6 @@ struct WidgetSnapshot: Codable {
 
     static func groupID() -> String {
         // Matches the App Group you add in Xcode: group.<bundle id of the app>.
-        "group." + (Bundle.main.bundleIdentifier?.replacingOccurrences(of: ".widgets", with: "") ?? "dev.lantern.LANtern")
+        "group." + (Bundle.main.bundleIdentifier?.replacingOccurrences(of: ".widgets", with: "") ?? "com.cwardcode.lantern")
     }
 }
