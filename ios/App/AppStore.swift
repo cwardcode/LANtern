@@ -2,6 +2,7 @@ import CocoaMQTT
 import Foundation
 import LANternKit
 import Security
+import UserNotifications
 
 /// Holds connection settings and the live printer state.
 @MainActor
@@ -32,7 +33,8 @@ final class AppStore: ObservableObject {
 
     func connect() {
         mqtt?.disconnect()
-        guard !printerIP.isEmpty, !serial.isEmpty else { return }
+        guard !printerIP.isEmpty, !accessCode.isEmpty else { return }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         let c = CocoaMQTT(clientID: "lantern-\(UUID().uuidString.prefix(8))", host: printerIP, port: 8883)
         c.username = "bblp"
         c.password = accessCode
@@ -46,7 +48,7 @@ final class AppStore: ObservableObject {
                 guard let self else { return }
                 self.connected = ack == .accept
                 if ack == .accept {
-                    client.subscribe("device/\(self.serial)/report")
+                    client.subscribe(self.serial.isEmpty ? "device/+/report" : "device/\(self.serial)/report")
                     self.send(PrinterCommand.pushAll())
                 } else {
                     self.lastError = "Connection refused: check the access code"
@@ -56,15 +58,45 @@ final class AppStore: ObservableObject {
         c.didDisconnect = { [weak self] _, _ in Task { @MainActor in self?.connected = false } }
         c.didReceiveMessage = { [weak self] _, msg, _ in
             guard let obj = try? JSONSerialization.jsonObject(with: Data(msg.payload)) as? [String: Any] else { return }
-            Task { @MainActor in self?.status.apply(report: obj) }
+            let topicSerial = msg.topic.split(separator: "/").dropFirst().first.map(String.init)
+            Task { @MainActor in
+                guard let self else { return }
+                if self.serial.isEmpty, let topicSerial {
+                    // Learned from the wildcard subscription; persist it and request a full status push.
+                    self.serial = topicSerial
+                    UserDefaults.standard.set(topicSerial, forKey: "serial")
+                    self.send(PrinterCommand.pushAll())
+                }
+                let before = self.status.gcodeState
+                self.status.apply(report: obj)
+                self.notifyIfNeeded(from: before, to: self.status.gcodeState)
+            }
         }
         mqtt = c
         _ = c.connect()
     }
 
+    private func notifyIfNeeded(from old: String, to new: String) {
+        guard old != new else { return }
+        let text: (String, String)?
+        switch (old, new) {
+        case ("RUNNING", "FINISH"): text = ("Print finished", status.jobName)
+        case (_, "FAILED"): text = ("Print failed", status.jobName)
+        case ("RUNNING", "PAUSE"): text = ("Print paused", "Your printer needs attention.")
+        default: text = nil
+        }
+        guard let (title, body) = text else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+    }
+
     func send(_ message: [String: Any]) {
         let data = PrinterCommand.data(message)
         guard let s = String(data: data, encoding: .utf8) else { return }
+        guard !serial.isEmpty else { return }
         mqtt?.publish("device/\(serial)/request", withString: s, qos: .qos1)
     }
 }

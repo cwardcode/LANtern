@@ -3,79 +3,219 @@ import SwiftUI
 
 struct DashboardView: View {
     @EnvironmentObject var store: AppStore
-    @State private var nozzleTarget = ""
-    @State private var bedTarget = ""
+    @State private var confirmStop = false
+    @State private var tempEdit: TempTarget?
+
+    enum TempTarget: String, Identifiable {
+        case nozzle, bed
+        var id: String { rawValue }
+    }
+
+    var s: PrinterStatus { store.status }
 
     var body: some View {
         NavigationStack {
-            List {
-                Section("Job") {
-                    LabeledContent("State", value: store.connected ? store.status.gcodeState : "Disconnected")
-                    if !store.status.jobName.isEmpty { LabeledContent("File", value: store.status.jobName) }
-                    ProgressView(value: Double(store.status.percent), total: 100)
-                    LabeledContent("Layer", value: "\(store.status.layer) / \(store.status.totalLayers)")
-                    LabeledContent("Remaining", value: "\(store.status.remainingMinutes / 60)h \(store.status.remainingMinutes % 60)m")
-                    HStack {
-                        if store.status.isPaused {
-                            Button("Resume") { store.send(PrinterCommand.resume()) }
-                        } else {
-                            Button("Pause") { store.send(PrinterCommand.pause()) }.disabled(!store.status.isPrinting)
-                        }
-                        Spacer()
-                        Button("Stop", role: .destructive) { store.send(PrinterCommand.stop()) }
-                            .disabled(!store.status.isPrinting && !store.status.isPaused)
-                    }.buttonStyle(.bordered)
+            ScrollView {
+                VStack(spacing: 16) {
+                    if !store.connected { connectionBanner }
+                    jobCard
+                    temperatureCard
+                    controlsCard
+                    if !s.hms.isEmpty { alertsCard }
                 }
-                Section("Temperatures") {
-                    tempRow("Nozzle", store.status.nozzle, store.status.nozzleTarget, $nozzleTarget) {
-                        store.send(PrinterCommand.nozzleTemp($0))
-                    }
-                    tempRow("Bed", store.status.bed, store.status.bedTarget, $bedTarget) {
-                        store.send(PrinterCommand.bedTemp($0))
-                    }
-                    LabeledContent("Chamber", value: String(format: "%.0f°C", store.status.chamber))
+                .padding()
+            }
+            .screenBackground()
+            .navigationTitle("Printer")
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { StatusPill(text: stateLabel, color: stateColor) } }
+            .task { if !store.connected { store.connect() } }
+            .confirmationDialog("Stop this print?", isPresented: $confirmStop, titleVisibility: .visible) {
+                Button("Stop print", role: .destructive) { store.send(PrinterCommand.stop()) }
+            }
+            .sheet(item: $tempEdit) { TempSheet(target: $0) }
+        }
+    }
+
+    var stateLabel: String {
+        guard store.connected else { return "Offline" }
+        switch s.gcodeState {
+        case "RUNNING": return "Printing"
+        case "PAUSE": return "Paused"
+        case "PREPARE": return "Preparing"
+        case "FINISH": return "Finished"
+        case "FAILED": return "Failed"
+        default: return "Idle"
+        }
+    }
+
+    var stateColor: Color {
+        guard store.connected else { return .gray }
+        switch s.gcodeState {
+        case "RUNNING", "PREPARE": return .accentGreen
+        case "PAUSE": return .orange
+        case "FAILED": return .red
+        default: return .blue
+        }
+    }
+
+    var connectionBanner: some View {
+        Card {
+            HStack {
+                Image(systemName: "wifi.exclamationmark").font(.title2).foregroundStyle(.orange)
+                VStack(alignment: .leading) {
+                    Text(store.printerIP.isEmpty ? "No printer set up" : "Can't reach printer").font(.headline)
+                    Text(store.lastError ?? "Open Settings to add your printer's IP, serial and access code.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
-                Section("Controls") {
-                    Picker("Speed", selection: Binding(get: { store.status.speedLevel },
-                                                       set: { store.send(PrinterCommand.speed(level: $0)) })) {
-                        Text("Silent").tag(1); Text("Standard").tag(2); Text("Sport").tag(3); Text("Ludicrous").tag(4)
-                    }
-                    Toggle("Chamber light", isOn: Binding(get: { store.status.chamberLight },
-                                                          set: { store.send(PrinterCommand.chamberLight(on: $0)) }))
-                    fanSlider("Part fan", 1, store.status.partFan)
-                    fanSlider("Aux fan", 2, store.status.auxFan)
-                    fanSlider("Chamber fan", 3, store.status.chamberFan)
-                    Button("Home all axes") { store.send(PrinterCommand.home()) }
+                Spacer()
+                if !store.printerIP.isEmpty { Button("Retry") { store.connect() }.buttonStyle(.borderedProminent) }
+            }
+        }
+    }
+
+    var jobCard: some View {
+        Card {
+            HStack(spacing: 20) {
+                ProgressRing(value: Double(s.percent) / 100, tint: stateColor).frame(width: 130, height: 130)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(s.jobName.isEmpty ? "No active job" : s.jobName).font(.headline).lineLimit(2)
+                    Label(remaining, systemImage: "clock").font(.subheadline).foregroundStyle(.secondary)
+                    Label("Layer \(s.layer) of \(s.totalLayers)", systemImage: "square.3.layers.3d")
+                        .font(.subheadline).foregroundStyle(.secondary)
                 }
-                if !store.status.hms.isEmpty {
-                    Section("Alerts") {
-                        ForEach(store.status.hms.indices, id: \.self) { i in
-                            Text(String(format: "HMS %08X_%08X", store.status.hms[i].attr, store.status.hms[i].code))
-                        }
+            }
+            if s.isPrinting || s.isPaused {
+                HStack(spacing: 12) {
+                    if s.isPaused {
+                        actionButton("Resume", "play.fill", .accentGreen) { store.send(PrinterCommand.resume()) }
+                    } else {
+                        actionButton("Pause", "pause.fill", .orange) { store.send(PrinterCommand.pause()) }
+                    }
+                    actionButton("Stop", "stop.fill", .red) { confirmStop = true }
+                }
+            }
+        }
+    }
+
+    var remaining: String {
+        let m = s.remainingMinutes
+        guard m > 0 else { return "—" }
+        let eta = Date().addingTimeInterval(Double(m) * 60).formatted(date: .omitted, time: .shortened)
+        return "\(m / 60)h \(m % 60)m · done \(eta)"
+    }
+
+    func actionButton(_ title: String, _ icon: String, _ tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon).frame(maxWidth: .infinity).padding(.vertical, 6)
+        }
+        .buttonStyle(.borderedProminent).tint(tint)
+    }
+
+    var temperatureCard: some View {
+        Card(title: "Temperatures", icon: "thermometer.medium") {
+            HStack(spacing: 12) {
+                tempTile("Nozzle", s.nozzle, s.nozzleTarget, "flame.fill", .orange) { tempEdit = .nozzle }
+                tempTile("Bed", s.bed, s.bedTarget, "square.fill", .red) { tempEdit = .bed }
+                tempTile("Chamber", s.chamber, nil, "cube.transparent", .teal, nil)
+            }
+        }
+    }
+
+    func tempTile(_ name: String, _ cur: Double, _ target: Double?, _ icon: String, _ tint: Color,
+                  _ tap: (() -> Void)?) -> some View {
+        Button { tap?() } label: {
+            VStack(spacing: 4) {
+                Image(systemName: icon).foregroundStyle(tint)
+                Text(String(format: "%.0f°", cur)).font(.title3.weight(.bold).monospacedDigit())
+                Text(target.map { $0 > 0 ? String(format: "→ %.0f°", $0) : name } ?? name)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 12)
+            .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain).disabled(tap == nil)
+    }
+
+    var controlsCard: some View {
+        Card(title: "Controls", icon: "slider.horizontal.3") {
+            Picker("Speed", selection: Binding(get: { s.speedLevel }, set: { store.send(PrinterCommand.speed(level: $0)) })) {
+                Text("Silent").tag(1); Text("Standard").tag(2); Text("Sport").tag(3); Text("Ludicrous").tag(4)
+            }
+            .pickerStyle(.segmented)
+
+            Toggle(isOn: Binding(get: { s.chamberLight }, set: { store.send(PrinterCommand.chamberLight(on: $0)) })) {
+                Label("Chamber light", systemImage: "lightbulb.fill")
+            }
+
+            Divider()
+            fanRow("Part cooling", "fanblades.fill", 1, s.partFan)
+            fanRow("Auxiliary", "wind", 2, s.auxFan)
+            fanRow("Chamber", "fan.fill", 3, s.chamberFan)
+            Divider()
+            Button { store.send(PrinterCommand.home()) } label: {
+                Label("Home all axes", systemImage: "house.fill").frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered).disabled(s.isPrinting)
+        }
+    }
+
+    func fanRow(_ name: String, _ icon: String, _ fan: Int, _ value: Int) -> some View {
+        HStack {
+            Label(name, systemImage: icon)
+            Spacer()
+            Text("\(value)%").foregroundStyle(.secondary).monospacedDigit()
+            Menu {
+                ForEach([0, 25, 50, 75, 100], id: \.self) { p in
+                    Button("\(p)%") { store.send(PrinterCommand.fan(fan, percent: p)) }
+                }
+            } label: { Image(systemName: "chevron.up.chevron.down").font(.footnote) }
+        }
+    }
+
+    var alertsCard: some View {
+        Card(title: "Alerts", icon: "exclamationmark.triangle.fill") {
+            ForEach(s.hms.indices, id: \.self) { i in
+                Text(String(format: "HMS %08X_%08X", s.hms[i].attr, s.hms[i].code))
+                    .font(.footnote.monospaced())
+            }
+        }
+    }
+}
+
+private struct TempSheet: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) var dismiss
+    let target: DashboardView.TempTarget
+    @State private var value = 200.0
+
+    var isNozzle: Bool { target == .nozzle }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 24) {
+                Text("\(Int(value))°C").font(.system(size: 56, weight: .bold, design: .rounded)).monospacedDigit()
+                Slider(value: $value, in: 0...(isNozzle ? 300 : 120), step: 5)
+                HStack {
+                    ForEach(isNozzle ? [0, 200, 220, 250] : [0, 55, 70, 100], id: \.self) { p in
+                        Button("\(p)°") { value = Double(p) }.buttonStyle(.bordered)
+                    }
+                }
+                Spacer()
+            }
+            .padding()
+            .navigationTitle(isNozzle ? "Nozzle target" : "Bed target")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Set") {
+                        store.send(isNozzle ? PrinterCommand.nozzleTemp(Int(value)) : PrinterCommand.bedTemp(Int(value)))
+                        dismiss()
                     }
                 }
             }
-            .navigationTitle("Printer")
-            .task { store.connect() }
+            .onAppear { value = isNozzle ? store.status.nozzleTarget : store.status.bedTarget }
         }
-    }
-
-    func tempRow(_ name: String, _ cur: Double, _ target: Double, _ field: Binding<String>,
-                 set: @escaping (Int) -> Void) -> some View {
-        HStack {
-            Text(name)
-            Spacer()
-            Text(String(format: "%.0f / %.0f°C", cur, target)).foregroundStyle(.secondary)
-            TextField("Set", text: field).keyboardType(.numberPad).frame(width: 50).textFieldStyle(.roundedBorder)
-            Button("Set") { if let v = Int(field.wrappedValue) { set(v) } }.buttonStyle(.bordered)
-        }
-    }
-
-    func fanSlider(_ name: String, _ fan: Int, _ value: Int) -> some View {
-        VStack(alignment: .leading) {
-            Text("\(name): \(value)%")
-            HStack { ForEach([0, 50, 100], id: \.self) { p in Button("\(p)%") { store.send(PrinterCommand.fan(fan, percent: p)) } } }
-                .buttonStyle(.bordered)
-        }
+        .presentationDetents([.medium])
     }
 }

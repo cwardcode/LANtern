@@ -30,7 +30,12 @@ Enter the printer IP, serial and access code (Settings on the printer), and the 
 Core logic lives in `LANternKit` (`swift test`).
 
 ## Status
-Implemented: live status, job controls, temperatures, speed, fans, light, AMS view/load/unload/edit,
-model search, slice, upload, and start print with AMS slot mapping (single filament).
-Not yet: camera (RTSPS :322), SSDP discovery, multi-color AMS mapping UI, file browser/history, notifications.
+Implemented: card-based UI with live status ring, job controls, temperature targets, speed, fans, light,
+AMS spool view with load/unload/edit, multi-site model search, slicing, **per-filament AMS mapping**
+(auto-suggested by material and color), upload and start print, **printer discovery** (subnet scan on :8883,
+serial auto-detected), and **local notifications** for finished/failed/paused prints.
+The proxy pins the printer's TLS certificate on first use (`printer_pins.json`) and rejects later changes.
+
+Not yet: live camera, SD-card file browser, push notifications while the app is suspended (iOS limits
+background MQTT).
 The iOS code was written without a Swift toolchain and has not been compiled or run against hardware.

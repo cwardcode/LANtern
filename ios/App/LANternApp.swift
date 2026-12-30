@@ -8,11 +8,12 @@ struct LANternApp: App {
         WindowGroup {
             TabView {
                 DashboardView().tabItem { Label("Printer", systemImage: "printer.fill") }
-                AMSView().tabItem { Label("AMS", systemImage: "square.stack.3d.up.fill") }
+                AMSView().tabItem { Label("Filament", systemImage: "square.stack.3d.up.fill") }
                 SearchView().tabItem { Label("Models", systemImage: "magnifyingglass") }
                 SettingsView().tabItem { Label("Settings", systemImage: "gearshape") }
             }
             .environmentObject(store)
+            .tint(.accentGreen)
         }
     }
 }
