@@ -74,26 +74,70 @@ HA_MQTT_HOST=homeassistant.local   # Mosquitto broker; also HA_MQTT_PORT/USER/PA
 - **Home Assistant webhook**: create an automation with a *Webhook* trigger (ID `lantern`) to react to print events.
 - **Home Assistant MQTT**: with the MQTT integration enabled, LANtern publishes discovery messages, so printer sensors (state, progress, temperatures, ETA) appear automatically.
 
-### 2. Build the iPhone app
-Requires a Mac with Xcode 15+ and a free Apple ID (paid account not required for personal devices).
+### 2. Build and install the iPhone app
+
+#### Prerequisites
+- A Mac with Xcode 15 or newer and several GB of free disk space. Open Xcode once to accept the licence and
+  install the iOS platform (*Xcode → Settings → Components*).
+- An Apple ID added in *Xcode → Settings → Accounts*. A free one works, with the limits noted below.
+- [XcodeGen](https://github.com/yonaskolb/XcodeGen): `brew install xcodegen`.
+- An iPhone with iOS 17 or newer.
+
+#### Generate the project
 ```
-brew install xcodegen
+git clone https://github.com/cwardcode/LANtern.git
 cd LANtern/ios
-xcodegen            # generates LANtern.xcodeproj (adds the CocoaMQTT package)
-open LANtern.xcodeproj
+DEVELOPMENT_TEAM=YOURTEAMID xcodegen     # writes LANtern.xcodeproj
 ```
-Don't run a build made with `CODE_SIGNING_ALLOWED=NO`: it can't use the Keychain, so the access code is
-forgotten on restart.
-Set your team when generating, so it survives the next `xcodegen`: `DEVELOPMENT_TEAM=YOURTEAMID xcodegen`
-(or pick it in *Signing & Capabilities* for both targets). If you aren't the repo owner, replace
-`com.cwardcode.lantern` in `ios/project.yml` with your own identifier, including the app group and widget ID.
-Plug in the iPhone, enable *Developer Mode* (iOS Settings → Privacy & Security), choose it as the run
-destination and press **Run**. With a free Apple ID the app must be re-installed every 7 days.
+Your Team ID is listed at developer.apple.com/account under *Membership details*. You can also run plain
+`xcodegen` and pick the team in Xcode, but you have to pick it again after each regeneration.
+If you aren't the repo owner, first replace `com.cwardcode.lantern` in `ios/project.yml` with your own
+identifier, including the app group and widget ID. The app icon is in `App/Assets.xcassets`.
+
+#### Install with Xcode
+1. Connect the iPhone by cable, unlock it and tap **Trust**.
+2. On the iPhone, turn on **Settings → Privacy & Security → Developer Mode** and restart when asked.
+3. `open LANtern.xcodeproj`, select the **LANtern** scheme and your iPhone as the destination.
+4. Press **Run** (⌘R). The first build downloads the Swift packages.
+5. With a free Apple ID, if iOS says the developer is untrusted, trust it under
+   *Settings → General → VPN & Device Management*.
+
+#### Or install from the command line
+Run these in `LANtern/ios`, after the project has been generated with your team:
+```
+xcrun devicectl list devices        # note your iPhone's name and identifier
+xcodebuild -project LANtern.xcodeproj -scheme LANtern \
+  -destination 'platform=iOS,name=YOUR IPHONE NAME' \
+  -derivedDataPath build -allowProvisioningUpdates build
+xcrun devicectl device install app --device DEVICE_IDENTIFIER \
+  build/Build/Products/Debug-iphoneos/LANtern.app
+```
+
+#### Or run in the Simulator
+```
+xcodebuild -project LANtern.xcodeproj -scheme LANtern \
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath build build
+xcrun simctl list devices available     # pick an iPhone
+xcrun simctl boot "iPhone 17"
+open -a Simulator
+xcrun simctl install booted build/Build/Products/Debug-iphonesimulator/LANtern.app
+xcrun simctl launch booted com.cwardcode.lantern
+```
+
+#### Update to a newer version
+On the server, run `git pull && docker compose up -d --build` in the repo. On the Mac, run `git pull`, then
+repeat the generate and install steps. Installing over the existing app keeps its settings and history.
+
+Don't use a build made with `CODE_SIGNING_ALLOWED=NO`: it can't use the Keychain, so the access code is
+forgotten on restart. With a free Apple ID the app must be re-installed every 7 days.
 
 Signing problems:
 - *PLA Update available*: accept the latest agreement at developer.apple.com/account.
 - *Profile doesn't match the application-groups entitlement*: in *Signing & Capabilities*, under App Groups,
   tick the group (or press ↻) for both targets.
+- *Package resolution fails with `safe.bareRepository`*: your Git config blocks bare repositories. Prefix the
+  `xcodebuild` command with `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=all`.
+
 On first launch, allow **Local Network** access and notifications.
 
 **Live Activity / widget**: the project includes a `LANternWidgets` extension (lock-screen Live Activity and a home-screen widget). The Live Activity updates while the app is running (background updates would need APNs). The home-screen widget shares data through the App Group `group.com.cwardcode.lantern`, which may require a paid developer account; with a free Apple ID remove the two `entitlements` blocks from `project.yml` (the widget then shows "Open LANtern").
