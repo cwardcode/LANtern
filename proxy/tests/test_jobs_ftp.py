@@ -147,3 +147,20 @@ def test_failure_reason_names_cloudflare_challenge():
     error.response = Mock(status_code=403, headers={"cf-mitigated": "challenge"})
     assert "Cloudflare" in main._failure_reason(error)
     assert main._failure_reason(RuntimeError("?key=secret")) == "RuntimeError"
+
+
+def test_upload_goes_to_storage_root(tmp_path, monkeypatch):
+    sent = []
+
+    class FTP:
+        def storbinary(self, cmd, f):
+            sent.append(cmd)
+
+        def quit(self):
+            pass
+
+    monkeypatch.setattr(printer_ftp, "_open", lambda ip, code: FTP())
+    local = tmp_path / "a.3mf"
+    local.write_bytes(b"x")
+    printer_ftp.upload("ip", "code", local, "a.gcode.3mf")
+    assert sent == ["STOR /a.gcode.3mf"]

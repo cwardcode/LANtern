@@ -96,7 +96,7 @@ def upload(ip: str, access_code: str, local: Path, remote_name: str) -> str:
     ftp = _open(ip, access_code)
     try:
         with local.open("rb") as f:
-            ftp.storbinary(f"STOR /cache/{remote_name}", f)
+            ftp.storbinary(f"STOR /{remote_name}", f)  # X1C has no /cache: it answers 553
     finally:
         _close(ftp)
     return remote_name

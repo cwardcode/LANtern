@@ -236,7 +236,7 @@ struct ImportView: View {
         do {
             status = "Uploading to printer…"
             let up = try await proxy.upload(jobId: job.id, printerIP: store.printerIP, accessCode: store.accessCode)
-            guard store.launch(PrintRecord(title: job.title, source: "import", sdPath: "cache/\(up.remoteName)",
+            guard store.launch(PrintRecord(title: job.title, source: "import", sdPath: up.remoteName,
                                            md5: up.md5, filaments: job.filamentInfo), mapping: mapping, options: options) else {
                 status = store.lastError ?? "Unable to send the print request"
                 return

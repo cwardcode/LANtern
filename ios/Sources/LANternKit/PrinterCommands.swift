@@ -73,7 +73,7 @@ public enum PrinterCommand {
     /// `amsMapping[i]` is the global AMS slot for the i-th filament in the sliced file (-1 = external spool).
     public static func startPrint(remoteName: String, md5: String, subtask: String, plate: Int = 1,
                                   amsMapping: [Int], options: PrintOptions = .init()) -> [String: Any] {
-        startPrint(sdPath: "cache/\(remoteName)", md5: md5, subtask: subtask, plate: plate,
+        startPrint(sdPath: remoteName, md5: md5, subtask: subtask, plate: plate,
                    amsMapping: amsMapping, options: options)
     }
 

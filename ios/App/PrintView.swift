@@ -191,7 +191,7 @@ struct PrintView: View {
         do {
             phase = .working("Uploading to printer…")
             let up = try await proxy.upload(jobId: job.id, printerIP: store.printerIP, accessCode: store.accessCode)
-            let record = PrintRecord(title: model.title, source: model.provider, sdPath: "cache/\(up.remoteName)",
+            let record = PrintRecord(title: model.title, source: model.provider, sdPath: up.remoteName,
                                      md5: up.md5, thumbnail: model.thumbnail, filaments: job.filamentInfo)
             guard store.launch(record, mapping: mapping, options: options) else {
                 phase = .failed(store.lastError ?? "Unable to send the print request")
