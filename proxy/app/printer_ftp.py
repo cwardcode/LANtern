@@ -1,14 +1,47 @@
-"""Implicit-FTPS upload to a Bambu printer in LAN mode (port 990, user bblp)."""
+"""Implicit-FTPS access to a Bambu printer in LAN mode (port 990, user bblp).
+
+The printer presents a self-signed certificate, so instead of disabling checks we pin its
+SHA-256 fingerprint on first use (trust-on-first-use) and refuse any later change.
+"""
 import ftplib
 import hashlib
+import json
 import ssl
+import threading
 from pathlib import Path
+
+from . import config
+
+_PIN_LOCK = threading.Lock()
+
+
+class CertificateChanged(RuntimeError):
+    pass
+
+
+def _pins_file() -> Path:
+    return config.DATA_DIR / "printer_pins.json"
+
+
+def _check_pin(host: str, der: bytes) -> None:
+    fp = hashlib.sha256(der).hexdigest()
+    with _PIN_LOCK:
+        pins = json.loads(_pins_file().read_text()) if _pins_file().exists() else {}
+        known = pins.get(host)
+        if known is None:
+            pins[host] = fp
+            _pins_file().write_text(json.dumps(pins))
+        elif known != fp:
+            raise CertificateChanged(
+                f"Printer certificate for {host} changed; delete its entry in printer_pins.json if this is expected"
+            )
 
 
 class _ImplicitFTPTLS(ftplib.FTP_TLS):
     def connect(self, *a, **kw):
         r = super().connect(*a, **kw)
         self.sock = self.context.wrap_socket(self.sock, server_hostname=self.host)
+        _check_pin(self.host, self.sock.getpeercert(binary_form=True))
         self.file = self.sock.makefile("r", encoding=self.encoding)
         return r
 
@@ -19,23 +52,50 @@ class _ImplicitFTPTLS(ftplib.FTP_TLS):
         return conn, size
 
 
-def upload(ip: str, access_code: str, local: Path, remote_name: str) -> str:
-    ctx = ssl.create_default_context()
+def _open(ip: str, access_code: str) -> _ImplicitFTPTLS:
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE  # printer uses a self-signed cert
+    ctx.verify_mode = ssl.CERT_NONE  # identity is enforced by fingerprint pinning in _check_pin
     ftp = _ImplicitFTPTLS(context=ctx)
     ftp.connect(ip, 990, timeout=30)
     ftp.login("bblp", access_code)
     ftp.prot_p()
+    return ftp
+
+
+def _close(ftp: ftplib.FTP) -> None:
+    try:
+        ftp.quit()
+    except Exception:
+        pass
+
+
+def upload(ip: str, access_code: str, local: Path, remote_name: str) -> str:
+    ftp = _open(ip, access_code)
     try:
         with local.open("rb") as f:
             ftp.storbinary(f"STOR /cache/{remote_name}", f)
     finally:
-        try:
-            ftp.quit()
-        except Exception:
-            pass
+        _close(ftp)
     return remote_name
+
+
+def listdir(ip: str, access_code: str, path: str = "/") -> list[dict]:
+    ftp = _open(ip, access_code)
+    try:
+        out = []
+        for name, facts in ftp.mlsd(path, facts=["type", "size", "modify"]):
+            if name in (".", ".."):
+                continue
+            out.append({
+                "name": name,
+                "is_dir": facts.get("type") == "dir",
+                "size": int(facts.get("size", 0) or 0),
+                "modified": facts.get("modify", ""),
+            })
+        return sorted(out, key=lambda e: (not e["is_dir"], e["name"].lower()))
+    finally:
+        _close(ftp)
 
 
 def md5(path: Path) -> str:

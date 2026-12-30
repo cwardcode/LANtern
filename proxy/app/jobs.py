@@ -21,6 +21,7 @@ class Job:
     filaments: list[str] = field(default_factory=list)
     result: Path | None = None
     plate_count: int = 1
+    filament_info: list[dict] = field(default_factory=list)
 
     @property
     def dir(self) -> Path:
@@ -47,6 +48,28 @@ async def _download(url: str, dest: Path, headers: dict | None = None):
                     f.write(chunk)
 
 
+def filament_info(path: Path) -> list[dict]:
+    """Read per-filament type/color/weight from a sliced 3MF's slice_info.config."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            xml = z.read("Metadata/slice_info.config").decode(errors="replace")
+    except (KeyError, zipfile.BadZipFile):
+        return []
+    out = []
+    for m in re.finditer(r"<filament\b([^>]*)/?>", xml):
+        attrs = dict(re.findall(r'(\w+)="([^"]*)"', m.group(1)))
+        try:
+            out.append({
+                "id": int(attrs.get("id", len(out) + 1)),
+                "type": attrs.get("type", ""),
+                "color": attrs.get("color", "#888888").lstrip("#")[:6],
+                "used_g": float(attrs.get("used_g", 0) or 0),
+            })
+        except ValueError:
+            continue
+    return out
+
+
 def _is_sliced(path: Path) -> bool:
     if not zipfile.is_zipfile(path):
         return False
@@ -71,6 +94,7 @@ async def run(job: Job, provider: str, model_id: str, file_id: str, file_name: s
         else:
             job.state = "slicing"
             job.result = await slicer.slice_model(src, job.dir, machine, process, filaments)
+        job.filament_info = filament_info(job.result)
         job.state = "done"
     except Exception as e:  # surfaced to the client via /jobs/{id}
         job.state = "failed"

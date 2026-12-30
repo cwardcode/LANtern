@@ -17,12 +17,22 @@ public struct ModelFile: Codable, Identifiable, Hashable, Sendable {
     public let kind: String
 }
 
+public struct FilamentUse: Codable, Identifiable, Hashable, Sendable {
+    public let id: Int
+    public let type: String
+    public let color: String
+    public let usedG: Double
+    enum CodingKeys: String, CodingKey { case id, type, color, usedG = "used_g" }
+}
+
 public struct SliceJob: Codable, Sendable {
     public let id: String
     public let state: String
     public let error: String?
     public let title: String
     public let filaments: [String]
+    public let filamentInfo: [FilamentUse]
+    enum CodingKeys: String, CodingKey { case id, state, error, title, filaments, filamentInfo = "filament_info" }
 }
 
 public struct UploadResult: Codable, Sendable {

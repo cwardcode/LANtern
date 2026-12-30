@@ -31,4 +31,15 @@ final class PrinterStatusTests: XCTestCase {
         let p = PrinterCommand.fan(1, percent: 100)["print"] as! [String: Any]
         XCTAssertEqual(p["param"] as? String, "M106 P1 S255\n")
     }
+
+    func testMapperMatchesMaterialThenColor() throws {
+        func tray(_ id: Int, _ type: String, _ color: String) -> AMSTray {
+            AMSTray(id: id, amsId: 0, trayId: id, type: type, colorHex: color, remain: 100, infoIdx: "", tempMin: 0, tempMax: 0)
+        }
+        let json = #"{"id":"j","state":"done","error":null,"title":"t","filaments":[],"filament_info":[{"id":1,"type":"PLA","color":"FF0000","used_g":2},{"id":2,"type":"PETG","color":"0000FF","used_g":1},{"id":3,"type":"ABS","color":"000000","used_g":1}]}"#
+        let job = try JSONDecoder().decode(SliceJob.self, from: Data(json.utf8))
+        let map = FilamentMapper.suggest(needed: job.filamentInfo,
+                                         trays: [tray(0, "PLA", "00FF00"), tray(1, "PLA", "EE0000"), tray(2, "PETG", "0000FF")])
+        XCTAssertEqual(map, [1, 2, 254])
+    }
 }

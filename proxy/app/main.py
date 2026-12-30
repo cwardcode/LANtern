@@ -2,7 +2,7 @@ import asyncio
 import itertools
 
 from fastapi import Depends, FastAPI, Header, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import config, jobs, printer_ftp, profiles
@@ -77,7 +77,7 @@ async def create_job(req: JobRequest):
 
 
 def _view(job: jobs.Job):
-    return {"id": job.id, "state": job.state, "error": job.error, "title": job.title, "filaments": job.filaments}
+    return {"id": job.id, "state": job.state, "error": job.error, "title": job.title, "filaments": job.filaments, "filament_info": job.filament_info}
 
 
 def _get(job_id: str) -> jobs.Job:
