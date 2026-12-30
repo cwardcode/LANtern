@@ -16,11 +16,20 @@ class ThingiverseProvider(ModelProvider):
     def _headers(self):
         return {"Authorization": f"Bearer {config.THINGIVERSE_TOKEN}"}
 
-    async def search(self, query, page=1):
+    async def search(self, query, page=1, sort="relevant", nsfw=False):
+        params = {"page": page, "per_page": 20}
+        if query:
+            url = f"{API}/search/{query}"
+            params["type"] = "things"
+            params["sort"] = {"popular": "popular", "newest": "newest"}.get(sort, "relevant")
+        else:
+            url = f"{API}/{'newest' if sort == 'newest' else 'popular'}"
         async with httpx.AsyncClient(timeout=20) as c:
-            r = await c.get(f"{API}/search/{query}", params={"page": page, "per_page": 20, "type": "things"}, headers=self._headers())
+            r = await c.get(url, params=params, headers=self._headers())
             r.raise_for_status()
-        return [
+        data = r.json()
+        hits = data.get("hits", []) if isinstance(data, dict) else data
+        out = [
             ModelSummary(
                 provider=self.name,
                 id=str(t["id"]),
@@ -29,9 +38,11 @@ class ThingiverseProvider(ModelProvider):
                 thumbnail=t.get("thumbnail"),
                 url=t.get("public_url"),
                 likes=t.get("like_count", 0),
+                nsfw=bool(t.get("is_nsfw", False)),
             )
-            for t in r.json().get("hits", [])
+            for t in hits
         ]
+        return out if nsfw else [m for m in out if not m.nsfw]
 
     async def files(self, model_id):
         async with httpx.AsyncClient(timeout=20) as c:

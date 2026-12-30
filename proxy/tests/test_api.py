@@ -24,7 +24,7 @@ def test_search_interleaves(monkeypatch):
         def __init__(self, name, n):
             self.name, self.n = name, n
 
-        async def search(self, q, page=1):
+        async def search(self, q, page=1, sort="relevant", nsfw=False):
             return [ModelSummary(provider=self.name, id=str(i), title=q) for i in range(self.n)]
 
     monkeypatch.setattr("app.main.all_providers", lambda: {"a": P("a", 2), "b": P("b", 3)})
@@ -43,3 +43,19 @@ def test_profile_inheritance(tmp_path, monkeypatch):
     with pytest.raises(KeyError):
         profiles.resolve("process", "nope")
     profiles._index.cache_clear()
+
+
+def test_query_token_auth(monkeypatch):
+    monkeypatch.setattr(config, "API_TOKEN", "secret")
+    assert client.get("/api/profiles", params={"token": "secret"}).status_code == 200
+
+
+def test_nsfw_filtered_by_default(monkeypatch):
+    class P:
+        async def search(self, q, page=1, sort="relevant", nsfw=False):
+            items = [ModelSummary(provider="p", id="1", title="a"), ModelSummary(provider="p", id="2", title="b", nsfw=True)]
+            return items if nsfw else [i for i in items if not i.nsfw]
+
+    monkeypatch.setattr("app.main.all_providers", lambda: {"p": P()})
+    assert len(client.get("/api/search").json()) == 1
+    assert len(client.get("/api/search", params={"nsfw": "true"}).json()) == 2

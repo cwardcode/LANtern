@@ -2,7 +2,7 @@ import asyncio
 import itertools
 
 from fastapi import Depends, FastAPI, Header, HTTPException
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import config, jobs, printer_ftp, profiles
@@ -11,8 +11,9 @@ from .providers import all_providers
 app = FastAPI(title="LANtern proxy")
 
 
-def auth(authorization: str = Header(default="")):
-    if config.API_TOKEN and authorization != f"Bearer {config.API_TOKEN}":
+def auth(authorization: str = Header(default=""), token: str = ""):
+    # `token` query param lets AsyncImage-style viewers authenticate without custom headers.
+    if config.API_TOKEN and authorization != f"Bearer {config.API_TOKEN}" and token != config.API_TOKEN:
         raise HTTPException(401, "Invalid token")
 
 
@@ -32,18 +33,18 @@ def get_profiles():
 
 
 @app.get("/api/search", dependencies=[Depends(auth)])
-async def search(q: str, page: int = 1, providers: str = ""):
+async def search(q: str = "", page: int = 1, sort: str = "relevant", nsfw: bool = False, providers: str = ""):
+    """Search or browse (empty q) across all enabled sites, interleaving results."""
     avail = all_providers()
     names = [n for n in providers.split(",") if n in avail] or list(avail)
 
     async def one(n):
         try:
-            return await avail[n].search(q, page)
+            return await avail[n].search(q, page, sort, nsfw)
         except Exception:
             return []
 
     results = await asyncio.gather(*(one(n) for n in names))
-    # Interleave providers so no single site dominates the top of the list.
     return [r for group in itertools.zip_longest(*results) for r in group if r]
 
 
@@ -117,3 +118,39 @@ async def upload_to_printer(job_id: str, req: UploadRequest):
     except Exception as e:
         raise HTTPException(502, f"Printer upload failed: {e}")
     return {"remote_name": remote, "md5": printer_ftp.md5(job.result), "subtask_name": job.title}
+
+
+class PrinterRef(BaseModel):
+    printer_ip: str
+    access_code: str
+
+
+@app.post("/api/printer/files", dependencies=[Depends(auth)])
+async def printer_files(req: PrinterRef, path: str = "/"):
+    """List files on the printer's storage for the file browser."""
+    try:
+        return await asyncio.to_thread(printer_ftp.listdir, req.printer_ip, req.access_code, path)
+    except Exception as e:
+        raise HTTPException(502, f"Printer FTP failed: {e}")
+
+
+@app.get("/api/camera/mjpeg", dependencies=[Depends(auth)])
+async def camera(ip: str, code: str):
+    """Transcode the printer's RTSPS stream to MJPEG so the app needs no video library."""
+    cmd = [
+        "ffmpeg", "-loglevel", "error", "-rtsp_transport", "tcp",
+        "-i", f"rtsps://bblp:{code}@{ip}:322/streaming/live/1",
+        "-an", "-vf", "fps=8,scale=960:-1", "-q:v", "6", "-f", "mpjpeg", "-boundary_tag", "frame", "-",
+    ]
+    proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+
+    async def gen():
+        try:
+            while chunk := await proc.stdout.read(65536):
+                yield chunk
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+
+    return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")

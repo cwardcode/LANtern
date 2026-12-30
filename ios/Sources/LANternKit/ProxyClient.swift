@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 public struct ModelSummary: Codable, Identifiable, Hashable, Sendable {
     public let provider: String
@@ -8,6 +11,7 @@ public struct ModelSummary: Codable, Identifiable, Hashable, Sendable {
     public let thumbnail: String?
     public let url: String?
     public let likes: Int
+    public let nsfw: Bool
 }
 
 public struct ModelFile: Codable, Identifiable, Hashable, Sendable {
@@ -77,9 +81,38 @@ public struct ProxyClient: Sendable {
         return data
     }
 
-    public func search(_ q: String, page: Int = 1) async throws -> [ModelSummary] {
-        let d = try await request("api/search", query: [.init(name: "q", value: q), .init(name: "page", value: String(page))])
-        return try JSONDecoder().decode([ModelSummary].self, from: d)
+    public enum Sort: String, CaseIterable, Sendable { case relevant, popular, newest }
+
+    /// Empty `query` browses (popular/newest) instead of searching.
+    public func search(_ q: String = "", page: Int = 1, sort: Sort = .relevant, nsfw: Bool = false) async throws -> [ModelSummary] {
+        let items: [URLQueryItem] = [.init(name: "q", value: q), .init(name: "page", value: String(page)),
+                                     .init(name: "sort", value: sort.rawValue), .init(name: "nsfw", value: nsfw ? "true" : "false")]
+        return try JSONDecoder().decode([ModelSummary].self, from: try await request("api/search", query: items))
+    }
+
+    /// MJPEG stream URL for the printer camera; the token rides in the query so `AsyncImage`-style loaders work.
+    public func cameraURL(printerIP: String, accessCode: String) -> URL? {
+        var c = URLComponents(url: baseURL.appendingPathComponent("api/camera/mjpeg"), resolvingAgainstBaseURL: false)
+        c?.queryItems = [.init(name: "ip", value: printerIP), .init(name: "code", value: accessCode),
+                         .init(name: "token", value: token)]
+        return c?.url
+    }
+
+    public struct PrinterFile: Codable, Identifiable, Hashable, Sendable {
+        public var id: String { name }
+        public let name: String
+        public let isDir: Bool
+        public let size: Int
+        public let modified: String
+        enum CodingKeys: String, CodingKey { case name, isDir = "is_dir", size, modified }
+    }
+
+    struct PrinterBody: Encodable { let printer_ip, access_code: String }
+
+    public func printerFiles(printerIP: String, accessCode: String, path: String = "/") async throws -> [PrinterFile] {
+        let d = try await request("api/printer/files", query: [.init(name: "path", value: path)], method: "POST",
+                                  body: PrinterBody(printer_ip: printerIP, access_code: accessCode))
+        return try JSONDecoder().decode([PrinterFile].self, from: d)
     }
 
     public func files(provider: String, modelId: String) async throws -> [ModelFile] {

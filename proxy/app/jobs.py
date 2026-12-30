@@ -22,6 +22,7 @@ class Job:
     result: Path | None = None
     plate_count: int = 1
     filament_info: list[dict] = field(default_factory=list)
+    filament_info: list[dict] = field(default_factory=list)
 
     @property
     def dir(self) -> Path:
@@ -70,6 +71,28 @@ def filament_info(path: Path) -> list[dict]:
     return out
 
 
+def filament_info(path: Path) -> list[dict]:
+    """Read per-filament type/color/weight from a sliced 3MF's slice_info.config."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            xml = z.read("Metadata/slice_info.config").decode(errors="replace")
+    except (KeyError, zipfile.BadZipFile):
+        return []
+    out = []
+    for m in re.finditer(r"<filament\b([^>]*)/?>", xml):
+        attrs = dict(re.findall(r'(\w+)="([^"]*)"', m.group(1)))
+        try:
+            out.append({
+                "id": int(attrs.get("id", len(out) + 1)),
+                "type": attrs.get("type", ""),
+                "color": attrs.get("color", "#888888").lstrip("#")[:6],
+                "used_g": float(attrs.get("used_g", 0) or 0),
+            })
+        except ValueError:
+            continue
+    return out
+
+
 def _is_sliced(path: Path) -> bool:
     if not zipfile.is_zipfile(path):
         return False
@@ -85,6 +108,8 @@ async def run(job: Job, provider: str, model_id: str, file_id: str, file_name: s
         prov = all_providers()[provider]
         url = await prov.download_url(model_id, file_id)
         headers = {"Authorization": f"Bearer {config.THINGIVERSE_TOKEN}"} if provider == "thingiverse" else None
+        if provider == "myminifactory":
+            url += ("&" if "?" in url else "?") + f"key={config.MMF_KEY}"
         src = job.dir / _safe(file_name)
         await _download(url, src, headers)
 
@@ -94,6 +119,7 @@ async def run(job: Job, provider: str, model_id: str, file_id: str, file_name: s
         else:
             job.state = "slicing"
             job.result = await slicer.slice_model(src, job.dir, machine, process, filaments)
+        job.filament_info = filament_info(job.result)
         job.filament_info = filament_info(job.result)
         job.state = "done"
     except Exception as e:  # surfaced to the client via /jobs/{id}

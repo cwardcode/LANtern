@@ -19,6 +19,7 @@ struct DashboardView: View {
                 VStack(spacing: 16) {
                     if !store.connected { connectionBanner }
                     jobCard
+                    CameraCard()
                     temperatureCard
                     controlsCard
                     if !s.hms.isEmpty { alertsCard }

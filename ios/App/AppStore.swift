@@ -14,6 +14,9 @@ final class AppStore: ObservableObject {
     @Published var printerIP = UserDefaults.standard.string(forKey: "ip") ?? ""
     @Published var serial = UserDefaults.standard.string(forKey: "serial") ?? ""
     @Published var proxyURL = UserDefaults.standard.string(forKey: "proxy") ?? "http://homeassistant.local:8787"
+    @Published var showNSFW = UserDefaults.standard.bool(forKey: "nsfw") {
+        didSet { UserDefaults.standard.set(showNSFW, forKey: "nsfw") }
+    }
     @Published var accessCode = Keychain.get("accessCode") ?? ""
     @Published var proxyToken = Keychain.get("proxyToken") ?? ""
 

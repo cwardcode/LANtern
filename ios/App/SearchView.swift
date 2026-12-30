@@ -1,12 +1,15 @@
 import LANternKit
 import SwiftUI
 
+/// Browse (popular/newest) and search across all sites the proxy has enabled.
 struct SearchView: View {
     @EnvironmentObject var store: AppStore
     @State private var query = ""
+    @State private var sort = ProxyClient.Sort.popular
     @State private var results: [ModelSummary] = []
+    @State private var page = 1
     @State private var loading = false
-    @State private var searched = false
+    @State private var canLoadMore = true
     @State private var error: String?
 
     private let columns = [GridItem(.adaptive(minimum: 160), spacing: 12)]
@@ -14,28 +17,39 @@ struct SearchView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
+                Group {
+                    Picker("Sort", selection: $sort) {
+                        Text("Popular").tag(ProxyClient.Sort.popular)
+                        Text("Newest").tag(ProxyClient.Sort.newest)
+                        if !query.isEmpty { Text("Best match").tag(ProxyClient.Sort.relevant) }
+                    }
+                    .pickerStyle(.segmented).padding(.horizontal).padding(.top, 8)
+                }
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).padding()
-                } else if loading {
-                    ProgressView().padding(40)
-                } else if results.isEmpty {
-                    ContentUnavailableView(searched ? "No results" : "Find something to print",
-                                           systemImage: "cube.transparent",
-                                           description: Text(searched ? "Try a different search." : "Searches Printables and Thingiverse together."))
-                        .padding(.top, 60)
-                } else {
-                    LazyVGrid(columns: columns, spacing: 12) {
-                        ForEach(results) { m in
-                            NavigationLink(value: m) { tile(m) }.buttonStyle(.plain)
-                        }
+                }
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(results) { m in
+                        NavigationLink(value: m) { tile(m) }.buttonStyle(.plain)
+                            .task { if m.id == results.last?.id { await loadMore() } }
                     }
-                    .padding()
+                }
+                .padding()
+                if loading { ProgressView().padding() }
+                if !loading && results.isEmpty && error == nil {
+                    ContentUnavailableView("No results", systemImage: "cube.transparent",
+                                           description: Text("Try a different search or check the proxy in Settings."))
                 }
             }
             .screenBackground()
             .navigationTitle("Models")
-            .searchable(text: $query, prompt: "Search models")
-            .onSubmit(of: .search) { Task { await search() } }
+            .searchable(text: $query, prompt: "Search all sites")
+            .onSubmit(of: .search) { Task { await reload() } }
+            .onChange(of: query) { _, q in if q.isEmpty { Task { await reload() } } }
+            .onChange(of: sort) { _, _ in Task { await reload() } }
+            .onChange(of: store.showNSFW) { _, _ in Task { await reload() } }
+            .refreshable { await reload() }
+            .task { if results.isEmpty { await reload() } }
             .navigationDestination(for: ModelSummary.self) { PrintView(model: $0) }
         }
     }
@@ -46,6 +60,12 @@ struct SearchView: View {
                 Color.gray.opacity(0.15)
             }
             .frame(height: 140).clipped()
+            .overlay(alignment: .topTrailing) {
+                if m.nsfw {
+                    Text("18+").font(.caption2.bold()).padding(5).background(.red, in: Capsule())
+                        .foregroundStyle(.white).padding(6)
+                }
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text(m.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                 HStack {
@@ -63,12 +83,29 @@ struct SearchView: View {
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
-    func search() async {
-        guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+    func reload() async {
+        page = 1
+        canLoadMore = true
+        results = []
+        await fetch()
+    }
+
+    func loadMore() async {
+        guard canLoadMore, !loading else { return }
+        page += 1
+        await fetch()
+    }
+
+    func fetch() async {
+        guard let proxy = store.proxy else { return }
         loading = true
-        defer { loading = false; searched = true }
+        defer { loading = false }
+        let effective = query.isEmpty && sort == .relevant ? ProxyClient.Sort.popular : sort
         do {
-            results = try await store.proxy?.search(query) ?? []
+            let batch = try await proxy.search(query, page: page, sort: effective, nsfw: store.showNSFW)
+            let known = Set(results.map(\.id))
+            results += batch.filter { !known.contains($0.id) }
+            canLoadMore = !batch.isEmpty
             error = nil
         } catch {
             self.error = error.localizedDescription

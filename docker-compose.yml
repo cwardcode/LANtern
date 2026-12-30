@@ -6,6 +6,7 @@ services:
     environment:
       LANTERN_TOKEN: ${LANTERN_TOKEN:-}
       THINGIVERSE_TOKEN: ${THINGIVERSE_TOKEN:-}
+      MYMINIFACTORY_KEY: ${MYMINIFACTORY_KEY:-}
     volumes:
       - lantern-data:/data
 volumes:

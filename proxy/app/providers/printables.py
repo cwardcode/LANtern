@@ -7,11 +7,12 @@ MEDIA = "https://media.printables.com/"
 
 # Unofficial API; queries may need adjusting if Printables changes its schema.
 SEARCH = """
-query Search($q: String!, $limit: Int!, $offset: Int!) {
-  result: searchPrints2(query: $q, limit: $limit, offset: $offset) {
-    items { id name slug likesCount image { filePath } user { publicUsername } }
+query Search($q: String, $limit: Int!, $offset: Int!, $ordering: String, $nsfw: Boolean) {
+  result: searchPrints2(query: $q, limit: $limit, offset: $offset, ordering: $ordering, nsfw: $nsfw) {
+    items { id name slug likesCount nsfw image { filePath } user { publicUsername } }
   }
 }"""
+ORDERING = {"popular": "-likes_count_today", "newest": "-first_publish", "relevant": "best_match"}
 FILES = """
 query Files($id: ID!) {
   print(id: $id) { stls { id name fileSize } gcodes { id name fileSize } slas { id name fileSize } }
@@ -36,9 +37,17 @@ class PrintablesProvider(ModelProvider):
             raise RuntimeError(data["errors"][0].get("message", "Printables error"))
         return data["data"]
 
-    async def search(self, query, page=1):
-        d = await self._gql(SEARCH, {"q": query, "limit": 20, "offset": (page - 1) * 20})
-        return [
+    async def search(self, query, page=1, sort="relevant", nsfw=False):
+        # Unofficial API: the `nsfw` argument is unverified, so retry without it if rejected.
+        vars_ = {"q": query or "", "limit": 20, "offset": (page - 1) * 20,
+                 "ordering": ORDERING.get(sort, "best_match") if query or sort != "relevant" else "-likes_count_today",
+                 "nsfw": nsfw}
+        try:
+            d = await self._gql(SEARCH, vars_)
+        except RuntimeError:
+            vars_.pop("nsfw")
+            d = await self._gql(SEARCH.replace(", $nsfw: Boolean", "").replace(", nsfw: $nsfw", ""), vars_)
+        out = [
             ModelSummary(
                 provider=self.name,
                 id=str(i["id"]),
@@ -47,9 +56,11 @@ class PrintablesProvider(ModelProvider):
                 thumbnail=MEDIA + i["image"]["filePath"] if i.get("image") else None,
                 url=f"https://www.printables.com/model/{i['id']}-{i.get('slug', '')}",
                 likes=i.get("likesCount", 0),
+                nsfw=bool(i.get("nsfw", False)),
             )
             for i in d["result"]["items"]
         ]
+        return out if nsfw else [m for m in out if not m.nsfw]
 
     async def files(self, model_id):
         d = await self._gql(FILES, {"id": model_id})

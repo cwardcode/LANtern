@@ -11,6 +11,7 @@ class ModelSummary(BaseModel):
     thumbnail: str | None = None
     url: str | None = None
     likes: int = 0
+    nsfw: bool = False
 
 
 class ModelFile(BaseModel):
@@ -35,7 +36,9 @@ class ModelProvider(ABC):
     enabled: bool = True
 
     @abstractmethod
-    async def search(self, query: str, page: int = 1) -> list[ModelSummary]: ...
+    async def search(self, query: str, page: int = 1, sort: str = "relevant", nsfw: bool = False) -> list[ModelSummary]:
+        """Search (or browse when query is empty). sort: relevant | popular | newest."""
+
 
     @abstractmethod
     async def files(self, model_id: str) -> list[ModelFile]: ...

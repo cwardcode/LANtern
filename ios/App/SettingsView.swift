@@ -37,6 +37,11 @@ struct SettingsView: View {
                     Text("The LANtern Docker service on your home server.")
                 }
                 Section {
+                    Toggle("Show adult (NSFW) models", isOn: $store.showNSFW)
+                } header: { Text("Models") } footer: {
+                    Text("Includes mature content in browse and search results on sites that flag it.")
+                }
+                Section {
                     Button("Save & reconnect") { store.saveSettings(); store.connect() }.fontWeight(.semibold)
                     if let e = store.lastError { Text(e).foregroundStyle(.red).font(.footnote) }
                 }

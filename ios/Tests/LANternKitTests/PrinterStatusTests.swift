@@ -42,4 +42,15 @@ final class PrinterStatusTests: XCTestCase {
                                          trays: [tray(0, "PLA", "00FF00"), tray(1, "PLA", "EE0000"), tray(2, "PETG", "0000FF")])
         XCTAssertEqual(map, [1, 2, 254])
     }
+
+    func testCameraURLCarriesTokenAndPrinter() {
+        let c = ProxyClient(baseURL: URL(string: "http://h:8787")!, token: "tok")
+        let u = c.cameraURL(printerIP: "10.0.0.5", accessCode: "123")!.absoluteString
+        XCTAssertTrue(u.contains("/api/camera/mjpeg") && u.contains("ip=10.0.0.5") && u.contains("token=tok"))
+    }
+
+    func testModelSummaryDecodesNSFWFlag() throws {
+        let json = #"{"provider":"printables","id":"1","title":"t","author":null,"thumbnail":null,"url":null,"likes":3,"nsfw":true}"#
+        XCTAssertTrue(try JSONDecoder().decode(ModelSummary.self, from: Data(json.utf8)).nsfw)
+    }
 }

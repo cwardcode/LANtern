@@ -3,7 +3,7 @@ ARG ORCA_VERSION=2.5.5
 ARG TARGETARCH
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    git python3 python3-pip python3-venv curl ca-certificates xvfb xauth \
+    ffmpeg git python3 python3-pip python3-venv curl ca-certificates xvfb xauth \
     libgl1 libglu1-mesa libgtk-3-0 libwebkit2gtk-4.1-0 libfuse2 libegl1 \
     libosmesa6 libgstreamer-plugins-base1.0-0 libsecret-1-0 \
     && rm -rf /var/lib/apt/lists/*
