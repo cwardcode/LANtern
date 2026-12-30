@@ -9,6 +9,16 @@ THINGIVERSE_TOKEN = os.getenv("THINGIVERSE_TOKEN", "")
 MMF_KEY = os.getenv("MYMINIFACTORY_KEY", "")
 CULTS_USER = os.getenv("CULTS3D_USER", "")
 CULTS_KEY = os.getenv("CULTS3D_KEY", "")
+# Optional always-on monitoring (push notifications + Home Assistant)
+PRINTER_IP = os.getenv("PRINTER_IP", "")
+PRINTER_SERIAL = os.getenv("PRINTER_SERIAL", "")
+PRINTER_CODE = os.getenv("PRINTER_ACCESS_CODE", "")
+NTFY_URL = os.getenv("NTFY_URL", "")  # e.g. https://ntfy.sh/my-secret-topic
+HA_WEBHOOK_URL = os.getenv("HA_WEBHOOK_URL", "")
+HA_MQTT_HOST = os.getenv("HA_MQTT_HOST", "")
+HA_MQTT_PORT = int(os.getenv("HA_MQTT_PORT", "1883"))
+HA_MQTT_USER = os.getenv("HA_MQTT_USER", "")
+HA_MQTT_PASSWORD = os.getenv("HA_MQTT_PASSWORD", "")
 SLICE_TIMEOUT = int(os.getenv("SLICE_TIMEOUT", "600"))
 MAX_DOWNLOAD_BYTES = int(os.getenv("MAX_DOWNLOAD_MB", "200")) * 1024 * 1024
 

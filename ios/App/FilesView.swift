@@ -5,8 +5,25 @@ import SwiftUI
 struct FilesView: View {
     @EnvironmentObject var store: AppStore
 
+    enum Section: String, CaseIterable { case history = "History", sd = "SD card", importFile = "Import" }
+    @State private var section = Section.history
+
     var body: some View {
-        NavigationStack { FolderView(path: "/", title: "Files") }
+        NavigationStack {
+            VStack(spacing: 0) {
+                Picker("Section", selection: $section) {
+                    ForEach(Section.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented).padding()
+                switch section {
+                case .history: HistoryView()
+                case .sd: FolderView(path: "/", title: "Files")
+                case .importFile: ImportView()
+                }
+            }
+            .navigationTitle("Files")
+            .navigationBarTitleDisplayMode(.inline)
+        }
     }
 }
 
@@ -17,6 +34,8 @@ private struct FolderView: View {
     @State private var items: [ProxyClient.PrinterFile] = []
     @State private var loading = true
     @State private var error: String?
+    @State private var video: URL?
+    @State private var reprint: PrintRecord?
 
     var body: some View {
         List {
@@ -29,6 +48,31 @@ private struct FolderView: View {
                         Label(f.name, systemImage: "folder.fill")
                     }
                 } else {
+                    Button { open(f) } label: { row(f) }.buttonStyle(.plain)
+                }
+            }
+        }
+        .sheet(item: $video) { VideoSheet(url: $0) }
+        .sheet(item: $reprint) { ReprintSheet(record: $0) }
+        .overlay {
+            if loading { ProgressView() }
+            else if items.isEmpty && error == nil { ContentUnavailableView("Empty folder", systemImage: "folder") }
+        }
+        .navigationTitle(title)
+        .refreshable { await load() }
+        .task { await load() }
+    }
+
+    func open(_ f: ProxyClient.PrinterFile) {
+        let l = f.name.lowercased()
+        if l.hasSuffix(".mp4") || l.hasSuffix(".avi") {
+            video = store.proxy?.downloadURL(printerIP: store.printerIP, accessCode: store.accessCode, path: join(f.name))
+        } else if l.hasSuffix(".3mf") {
+            reprint = PrintRecord(title: f.name, source: "sd card", sdPath: String(join(f.name).dropFirst()), md5: "")
+        }
+    }
+
+    func row(_ f: ProxyClient.PrinterFile) -> some View {
                     HStack {
                         Image(systemName: icon(f.name)).foregroundStyle(Color.accentGreen)
                         VStack(alignment: .leading) {
@@ -37,16 +81,6 @@ private struct FolderView: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                }
-            }
-        }
-        .overlay {
-            if loading { ProgressView() }
-            else if items.isEmpty && error == nil { ContentUnavailableView("Empty folder", systemImage: "folder") }
-        }
-        .navigationTitle(title)
-        .refreshable { await load() }
-        .task { await load() }
     }
 
     func join(_ name: String) -> String { (path == "/" ? "" : path) + "/" + name }
@@ -70,3 +104,5 @@ private struct FolderView: View {
         }
     }
 }
+
+extension URL: @retroactive Identifiable { public var id: String { absoluteString } }

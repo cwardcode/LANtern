@@ -44,6 +44,11 @@ public struct PrinterStatus: Equatable, Sendable {
 
     public init() {}
 
+    /// Loaded trays at or below `threshold` percent remaining (unknown levels are ignored).
+    public func lowTrays(threshold: Int = 15) -> [AMSTray] {
+        ams.flatMap(\.trays).filter { !$0.type.isEmpty && $0.remain >= 0 && $0.remain <= threshold }
+    }
+
     public var isPrinting: Bool { ["RUNNING", "PREPARE"].contains(gcodeState) }
     public var isPaused: Bool { gcodeState == "PAUSE" }
 

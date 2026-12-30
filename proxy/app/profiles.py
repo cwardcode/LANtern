@@ -34,6 +34,8 @@ def resolve(kind: str, name: str) -> dict:
     return merged
 
 
-def write_flat(kind: str, name: str, dest: Path) -> Path:
-    dest.write_text(json.dumps(resolve(kind, name)))
+def write_flat(kind: str, name: str, dest: Path, overrides: dict | None = None) -> Path:
+    data = resolve(kind, name)
+    data.update(overrides or {})
+    dest.write_text(json.dumps(data))
     return dest

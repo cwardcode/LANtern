@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+import json
 import re
 import shutil
 import uuid
@@ -22,7 +24,7 @@ class Job:
     result: Path | None = None
     plate_count: int = 1
     filament_info: list[dict] = field(default_factory=list)
-    filament_info: list[dict] = field(default_factory=list)
+    cached: bool = False
 
     @property
     def dir(self) -> Path:
@@ -100,26 +102,46 @@ def _is_sliced(path: Path) -> bool:
         return any(n.endswith(".gcode") for n in z.namelist())
 
 
-async def run(job: Job, provider: str, model_id: str, file_id: str, file_name: str,
-              machine: str, process: str, filaments: list[str]):
+def cache_key(src: Path, machine: str, process: str, filaments: list[str], overrides: dict) -> str:
+    h = hashlib.sha256()
+    with src.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    h.update(json.dumps([machine, process, filaments, overrides], sort_keys=True).encode())
+    return h.hexdigest()
+
+
+async def run(job: Job, provider: str | None, model_id: str, file_id: str, file_name: str,
+              machine: str, process: str, filaments: list[str], overrides: dict | None = None,
+              src: Path | None = None):
+    """Fetch the model (unless `src` is already on disk), slice it, and record the result."""
+    overrides = overrides or {}
     try:
         job.dir.mkdir(parents=True, exist_ok=True)
-        job.state = "downloading"
-        prov = all_providers()[provider]
-        url = await prov.download_url(model_id, file_id)
-        headers = {"Authorization": f"Bearer {config.THINGIVERSE_TOKEN}"} if provider == "thingiverse" else None
-        if provider == "myminifactory":
-            url += ("&" if "?" in url else "?") + f"key={config.MMF_KEY}"
-        src = job.dir / _safe(file_name)
-        await _download(url, src, headers)
+        if src is None:
+            job.state = "downloading"
+            prov = all_providers()[provider]
+            url = await prov.download_url(model_id, file_id)
+            headers = {"Authorization": f"Bearer {config.THINGIVERSE_TOKEN}"} if provider == "thingiverse" else None
+            if provider == "myminifactory":
+                url += ("&" if "?" in url else "?") + f"key={config.MMF_KEY}"
+            src = job.dir / _safe(file_name)
+            await _download(url, src, headers)
 
         if file_name.lower().endswith(".gcode.3mf") or _is_sliced(src):
             job.result = job.dir / "result.gcode.3mf"
             shutil.copy(src, job.result)
         else:
-            job.state = "slicing"
-            job.result = await slicer.slice_model(src, job.dir, machine, process, filaments)
-        job.filament_info = filament_info(job.result)
+            cached = config.DATA_DIR / "cache" / f"{cache_key(src, machine, process, filaments, overrides)}.gcode.3mf"
+            job.result = job.dir / "result.gcode.3mf"
+            if cached.exists():
+                shutil.copy(cached, job.result)
+                job.cached = True
+            else:
+                job.state = "slicing"
+                job.result = await slicer.slice_model(src, job.dir, machine, process, filaments, overrides)
+                cached.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(job.result, cached)
         job.filament_info = filament_info(job.result)
         job.state = "done"
     except Exception as e:  # surfaced to the client via /jobs/{id}
@@ -133,5 +155,5 @@ def create(title: str, filaments: list[str]) -> Job:
     return job
 
 
-def start(job: Job, *args):
-    asyncio.create_task(run(job, *args))
+def start(job: Job, *args, **kwargs):
+    asyncio.create_task(run(job, *args, **kwargs))

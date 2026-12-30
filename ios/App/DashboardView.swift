@@ -5,6 +5,7 @@ struct DashboardView: View {
     @EnvironmentObject var store: AppStore
     @State private var confirmStop = false
     @State private var tempEdit: TempTarget?
+    @State private var showTools = false
 
     enum TempTarget: String, Identifiable {
         case nozzle, bed
@@ -28,7 +29,13 @@ struct DashboardView: View {
             }
             .screenBackground()
             .navigationTitle("Printer")
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { StatusPill(text: stateLabel, color: stateColor) } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button { showTools = true } label: { Image(systemName: "wrench.and.screwdriver") }
+                }
+                ToolbarItem(placement: .topBarTrailing) { StatusPill(text: stateLabel, color: stateColor) }
+            }
+            .sheet(isPresented: $showTools) { ToolsView() }
             .task { if !store.connected { store.connect() } }
             .confirmationDialog("Stop this print?", isPresented: $confirmStop, titleVisibility: .visible) {
                 Button("Stop print", role: .destructive) { store.send(PrinterCommand.stop()) }
@@ -175,11 +182,28 @@ struct DashboardView: View {
 
     var alertsCard: some View {
         Card(title: "Alerts", icon: "exclamationmark.triangle.fill") {
-            ForEach(s.hms.indices, id: \.self) { i in
-                Text(String(format: "HMS %08X_%08X", s.hms[i].attr, s.hms[i].code))
-                    .font(.footnote.monospaced())
+            ForEach(s.hms.indices, id: \.self) { i in HMSRow(entry: s.hms[i]) }
+        }
+    }
+}
+
+/// One HMS error with a plain-English explanation fetched from the proxy.
+private struct HMSRow: View {
+    @EnvironmentObject var store: AppStore
+    let entry: HMSEntry
+    @State private var info: ProxyClient.HMSInfo?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(info?.message ?? "Looking up…").font(.subheadline)
+            if let info, let url = URL(string: info.wiki) {
+                Link(info.ecode, destination: url).font(.caption.monospaced())
+            } else {
+                Text(String(format: "HMS %08X_%08X", entry.attr, entry.code)).font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
             }
         }
+        .task { info = try? await store.proxy?.hms(attr: entry.attr, code: entry.code) }
     }
 }
 

@@ -36,7 +36,8 @@ public struct SliceJob: Codable, Sendable {
     public let title: String
     public let filaments: [String]
     public let filamentInfo: [FilamentUse]
-    enum CodingKeys: String, CodingKey { case id, state, error, title, filaments, filamentInfo = "filament_info" }
+    public let cached: Bool?
+    enum CodingKeys: String, CodingKey { case id, state, error, title, filaments, filamentInfo = "filament_info", cached }
 }
 
 public struct UploadResult: Codable, Sendable {
@@ -63,7 +64,8 @@ public struct ProxyClient: Sendable {
         }
     }
 
-    func request(_ path: String, query: [URLQueryItem] = [], method: String = "GET", body: Encodable? = nil) async throws -> Data {
+    func request(_ path: String, query: [URLQueryItem] = [], method: String = "GET", body: Encodable? = nil,
+                 rawBody: Data? = nil) async throws -> Data {
         var comps = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { comps.queryItems = query }
         var req = URLRequest(url: comps.url!)
@@ -73,6 +75,11 @@ public struct ProxyClient: Sendable {
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONEncoder().encode(AnyEncodable(body))
+        }
+        if let rawBody {
+            req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+            req.httpBody = rawBody
+            req.timeoutInterval = 300
         }
         let (data, resp) = try await URLSession.shared.data(for: req)
         if let http = resp as? HTTPURLResponse, http.statusCode >= 400 {
@@ -120,15 +127,82 @@ public struct ProxyClient: Sendable {
         return try JSONDecoder().decode([ModelFile].self, from: d)
     }
 
+    /// User-facing slicing choices; nil leaves the profile default.
+    public struct SliceOptions: Equatable, Sendable {
+        public var layerHeight: Double?
+        public var infill: Int?
+        public var supports: Bool?
+        public var walls: Int?
+        public init(layerHeight: Double? = nil, infill: Int? = nil, supports: Bool? = nil, walls: Int? = nil) {
+            self.layerHeight = layerHeight; self.infill = infill; self.supports = supports; self.walls = walls
+        }
+    }
+
     struct JobBody: Encodable {
         let provider, model_id, file_id, file_name, title: String
         let filaments: [String]
+        let layer_height: Double?
+        let infill: Int?
+        let supports: Bool?
+        let walls: Int?
     }
 
-    public func createJob(model: ModelSummary, file: ModelFile, filaments: [String]) async throws -> SliceJob {
+    public func createJob(model: ModelSummary, file: ModelFile, filaments: [String],
+                          options: SliceOptions = .init()) async throws -> SliceJob {
         let body = JobBody(provider: model.provider, model_id: model.id, file_id: file.id,
-                           file_name: file.name, title: model.title, filaments: filaments)
+                           file_name: file.name, title: model.title, filaments: filaments,
+                           layer_height: options.layerHeight, infill: options.infill,
+                           supports: options.supports, walls: options.walls)
         return try JSONDecoder().decode(SliceJob.self, from: try await request("api/jobs", method: "POST", body: body))
+    }
+
+    /// Slice a file from the phone (e.g. one downloaded from MakerWorld).
+    public func importFile(name: String, data: Data, filaments: [String], options: SliceOptions = .init()) async throws -> SliceJob {
+        var q: [URLQueryItem] = [.init(name: "filename", value: name), .init(name: "filaments", value: filaments.joined(separator: ","))]
+        if let v = options.layerHeight { q.append(.init(name: "layer_height", value: String(v))) }
+        if let v = options.infill { q.append(.init(name: "infill", value: String(v))) }
+        if let v = options.supports { q.append(.init(name: "supports", value: v ? "true" : "false")) }
+        if let v = options.walls { q.append(.init(name: "walls", value: String(v))) }
+        let d = try await request("api/jobs/import", query: q, method: "POST", rawBody: data)
+        return try JSONDecoder().decode(SliceJob.self, from: d)
+    }
+
+    public struct PrinterFileInfo: Codable, Sendable {
+        public let filamentInfo: [FilamentUse]
+        public let md5: String
+        enum CodingKeys: String, CodingKey { case filamentInfo = "filament_info", md5 }
+    }
+
+    /// Filaments and checksum of a sliced file on the printer, for reprints.
+    public func printerFileInfo(printerIP: String, accessCode: String, path: String) async throws -> PrinterFileInfo {
+        let d = try await request("api/printer/file-info", query: [.init(name: "path", value: path)], method: "POST",
+                                  body: PrinterBody(printer_ip: printerIP, access_code: accessCode))
+        return try JSONDecoder().decode(PrinterFileInfo.self, from: d)
+    }
+
+    func printerFileURL(_ endpoint: String, printerIP: String, accessCode: String, path: String) -> URL? {
+        var c = URLComponents(url: baseURL.appendingPathComponent(endpoint), resolvingAgainstBaseURL: false)
+        c?.queryItems = [.init(name: "ip", value: printerIP), .init(name: "code", value: accessCode),
+                         .init(name: "path", value: path), .init(name: "token", value: token)]
+        return c?.url
+    }
+
+    public func thumbnailURL(printerIP: String, accessCode: String, path: String) -> URL? {
+        printerFileURL("api/printer/thumbnail", printerIP: printerIP, accessCode: accessCode, path: path)
+    }
+
+    public func downloadURL(printerIP: String, accessCode: String, path: String) -> URL? {
+        printerFileURL("api/printer/download", printerIP: printerIP, accessCode: accessCode, path: path)
+    }
+
+    public struct HMSInfo: Codable, Sendable {
+        public let ecode: String
+        public let message: String
+        public let wiki: String
+    }
+
+    public func hms(attr: Int, code: Int) async throws -> HMSInfo {
+        try JSONDecoder().decode(HMSInfo.self, from: try await request("api/hms/\(attr)/\(code)"))
     }
 
     public func job(_ id: String) async throws -> SliceJob {

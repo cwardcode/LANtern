@@ -9,6 +9,15 @@ services:
       MYMINIFACTORY_KEY: ${MYMINIFACTORY_KEY:-}
       CULTS3D_USER: ${CULTS3D_USER:-}
       CULTS3D_KEY: ${CULTS3D_KEY:-}
+      PRINTER_IP: ${PRINTER_IP:-}
+      PRINTER_SERIAL: ${PRINTER_SERIAL:-}
+      PRINTER_ACCESS_CODE: ${PRINTER_ACCESS_CODE:-}
+      NTFY_URL: ${NTFY_URL:-}
+      HA_WEBHOOK_URL: ${HA_WEBHOOK_URL:-}
+      HA_MQTT_HOST: ${HA_MQTT_HOST:-}
+      HA_MQTT_PORT: ${HA_MQTT_PORT:-}
+      HA_MQTT_USER: ${HA_MQTT_USER:-}
+      HA_MQTT_PASSWORD: ${HA_MQTT_PASSWORD:-}
     volumes:
       - lantern-data:/data
 volumes:

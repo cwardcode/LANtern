@@ -98,6 +98,16 @@ def listdir(ip: str, access_code: str, path: str = "/") -> list[dict]:
         _close(ftp)
 
 
+def download(ip: str, access_code: str, remote_path: str, dest: Path) -> Path:
+    ftp = _open(ip, access_code)
+    try:
+        with dest.open("wb") as f:
+            ftp.retrbinary(f"RETR {remote_path}", f.write)
+    finally:
+        _close(ftp)
+    return dest
+
+
 def md5(path: Path) -> str:
     h = hashlib.md5()
     with path.open("rb") as f:

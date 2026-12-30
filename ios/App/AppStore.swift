@@ -20,7 +20,20 @@ final class AppStore: ObservableObject {
     @Published var accessCode = Keychain.get("accessCode") ?? ""
     @Published var proxyToken = Keychain.get("proxyToken") ?? ""
 
+    private static let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    private let libraryFile = JSONFile<Library>(AppStore.docs.appendingPathComponent("library.json"))
+    private let inventoryFile = JSONFile<Inventory>(AppStore.docs.appendingPathComponent("inventory.json"))
+    @Published var library = Library() { didSet { libraryFile.save(library) } }
+    @Published var inventory = Inventory() { didSet { inventoryFile.save(inventory) } }
+
     private var mqtt: CocoaMQTT?
+    private let liveActivity = LiveActivityManager()
+    private var warnedLowSlots = Set<Int>()
+
+    init() {
+        library = libraryFile.load(default: Library())
+        inventory = inventoryFile.load(default: Inventory())
+    }
 
     var proxy: ProxyClient? {
         URL(string: proxyURL).map { ProxyClient(baseURL: $0, token: proxyToken) }
@@ -73,10 +86,41 @@ final class AppStore: ObservableObject {
                 let before = self.status.gcodeState
                 self.status.apply(report: obj)
                 self.notifyIfNeeded(from: before, to: self.status.gcodeState)
+                self.liveActivity.update(self.status)
+                self.warnLowFilament()
             }
         }
         mqtt = c
         _ = c.connect()
+    }
+
+    private func notify(_ title: String, _ body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+    }
+
+    /// Warn once per slot when AMS reports low filament, and when a tracked spool drops below its threshold.
+    private func warnLowFilament() {
+        let low = Set(status.lowTrays().map(\.id))
+        for t in status.lowTrays() where !warnedLowSlots.contains(t.id) {
+            notify("Filament running low", "AMS \(t.amsId + 1) slot \(t.trayId + 1) (\(t.type)) is at \(t.remain)%.")
+        }
+        warnedLowSlots = low
+    }
+
+    /// Sends the print command and records history, then deducts estimated usage from tracked spools.
+    func launch(_ record: PrintRecord, mapping: [Int], options: PrinterCommand.PrintOptions) {
+        send(PrinterCommand.startPrint(sdPath: record.sdPath, md5: record.md5, subtask: record.title,
+                                       amsMapping: mapping.map { $0 == PrinterCommand.externalSpool ? -1 : $0 },
+                                       options: options))
+        library.record(record)
+        inventory.deduct(usage: record.filaments, mapping: mapping)
+        for s in inventory.lowSpools where s.slot != nil {
+            notify("Spool running low", "\(s.name) has about \(Int(s.remainingGrams)) g left.")
+        }
     }
 
     private func notifyIfNeeded(from old: String, to new: String) {
@@ -89,11 +133,7 @@ final class AppStore: ObservableObject {
         default: text = nil
         }
         guard let (title, body) = text else { return }
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        content.sound = .default
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        notify(title, body)
     }
 
     func send(_ message: [String: Any]) {

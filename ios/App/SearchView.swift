@@ -11,6 +11,7 @@ struct SearchView: View {
     @State private var loading = false
     @State private var canLoadMore = true
     @State private var error: String?
+    @State private var favoritesOnly = false
 
     private let columns = [GridItem(.adaptive(minimum: 160), spacing: 12)]
 
@@ -18,25 +19,34 @@ struct SearchView: View {
         NavigationStack {
             ScrollView {
                 Group {
+                    Picker("Show", selection: $favoritesOnly) {
+                        Text("Discover").tag(false)
+                        Text("Favorites").tag(true)
+                    }
+                    .pickerStyle(.segmented).padding(.horizontal).padding(.top, 8)
                     Picker("Sort", selection: $sort) {
                         Text("Popular").tag(ProxyClient.Sort.popular)
                         Text("Newest").tag(ProxyClient.Sort.newest)
                         if !query.isEmpty { Text("Best match").tag(ProxyClient.Sort.relevant) }
                     }
                     .pickerStyle(.segmented).padding(.horizontal).padding(.top, 8)
+                    .disabled(favoritesOnly).opacity(favoritesOnly ? 0.4 : 1)
                 }
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).padding()
                 }
                 LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(results) { m in
+                    ForEach(favoritesOnly ? store.library.favorites : results) { m in
                         NavigationLink(value: m) { tile(m) }.buttonStyle(.plain)
                             .task { if m.id == results.last?.id { await loadMore() } }
                     }
                 }
                 .padding()
                 if loading { ProgressView().padding() }
-                if !loading && results.isEmpty && error == nil {
+                if favoritesOnly && store.library.favorites.isEmpty {
+                    ContentUnavailableView("No favorites", systemImage: "heart", description: Text("Tap the heart on a model to save it."))
+                }
+                if !favoritesOnly && !loading && results.isEmpty && error == nil {
                     ContentUnavailableView("No results", systemImage: "cube.transparent",
                                            description: Text("Try a different search or check the proxy in Settings."))
                 }

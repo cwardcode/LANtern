@@ -1,14 +1,25 @@
 import asyncio
+import contextlib
 import itertools
+import tempfile
+from pathlib import Path
 
-from fastapi import Depends, FastAPI, Header, HTTPException
-from fastapi.responses import FileResponse, StreamingResponse, StreamingResponse
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
+from starlette.background import BackgroundTask
 
-from . import config, jobs, printer_ftp, profiles
+from . import config, hms, jobs, monitor, printer_ftp, profiles, slicer, threemf
 from .providers import all_providers
 
-app = FastAPI(title="LANtern proxy")
+@contextlib.asynccontextmanager
+async def lifespan(_app):
+    if config.PRINTER_IP and config.PRINTER_SERIAL and config.PRINTER_CODE:
+        monitor.Monitor(config.PRINTER_IP, config.PRINTER_SERIAL, config.PRINTER_CODE).start()
+    yield
+
+
+app = FastAPI(title="LANtern proxy", lifespan=lifespan)
 
 
 def auth(authorization: str = Header(default=""), token: str = ""):
@@ -66,6 +77,10 @@ class JobRequest(BaseModel):
     process: str = config.DEFAULT_PROCESS
     # One filament profile per extruder/color; the app maps them to AMS slots at print time.
     filaments: list[str] = Field(default_factory=lambda: [config.DEFAULT_FILAMENT])
+    layer_height: float | None = None
+    infill: int | None = Field(default=None, ge=0, le=100)
+    supports: bool | None = None
+    walls: int | None = Field(default=None, ge=1, le=20)
 
 
 @app.post("/api/jobs", dependencies=[Depends(auth)])
@@ -73,12 +88,14 @@ async def create_job(req: JobRequest):
     if req.provider not in all_providers():
         raise HTTPException(404, "Unknown provider")
     job = jobs.create(req.title, req.filaments)
-    jobs.start(job, req.provider, req.model_id, req.file_id, req.file_name, req.machine, req.process, req.filaments)
+    overrides = slicer.process_overrides(req.layer_height, req.infill, req.supports, req.walls)
+    jobs.start(job, req.provider, req.model_id, req.file_id, req.file_name, req.machine, req.process,
+               req.filaments, overrides)
     return _view(job)
 
 
 def _view(job: jobs.Job):
-    return {"id": job.id, "state": job.state, "error": job.error, "title": job.title, "filaments": job.filaments, "filament_info": job.filament_info}
+    return {"id": job.id, "state": job.state, "error": job.error, "title": job.title, "filaments": job.filaments, "filament_info": job.filament_info, "cached": job.cached}
 
 
 def _get(job_id: str) -> jobs.Job:
@@ -154,3 +171,65 @@ async def camera(ip: str, code: str):
                 await proc.wait()
 
     return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+
+@app.post("/api/jobs/import", dependencies=[Depends(auth)])
+async def import_job(request: Request, filename: str, title: str = "", machine: str = config.DEFAULT_MACHINE,
+                     process: str = config.DEFAULT_PROCESS, filaments: str = config.DEFAULT_FILAMENT,
+                     layer_height: float | None = None, infill: int | None = None,
+                     supports: bool | None = None, walls: int | None = None):
+    """Slice a file the user already has (e.g. downloaded from MakerWorld); the raw file is the request body."""
+    body = await request.body()
+    if not body or len(body) > config.MAX_DOWNLOAD_BYTES:
+        raise HTTPException(413, "Empty or oversized file")
+    fl = [f for f in filaments.split(",") if f]
+    job = jobs.create(title or Path(filename).stem, fl)
+    job.dir.mkdir(parents=True, exist_ok=True)
+    src = job.dir / jobs._safe(filename)
+    src.write_bytes(body)
+    overrides = slicer.process_overrides(layer_height, infill, supports, walls)
+    jobs.start(job, None, "", "", filename, machine, process, fl, overrides, src=src)
+    return _view(job)
+
+
+@app.get("/api/hms/{attr}/{code}", dependencies=[Depends(auth)])
+async def hms_lookup(attr: int, code: int):
+    return await hms.lookup(attr, code)
+
+
+async def _fetch_printer_file(ip: str, code: str, path: str) -> Path:
+    tmp = Path(tempfile.mkdtemp(dir=config.DATA_DIR)) / Path(path).name
+    try:
+        await asyncio.to_thread(printer_ftp.download, ip, code, path, tmp)
+    except Exception as e:
+        raise HTTPException(502, f"Printer download failed: {e}")
+    return tmp
+
+
+@app.post("/api/printer/file-info", dependencies=[Depends(auth)])
+async def printer_file_info(req: PrinterRef, path: str):
+    """Filaments a sliced file on the printer needs, so the app can map them to AMS slots for a reprint."""
+    tmp = await _fetch_printer_file(req.printer_ip, req.access_code, path)
+    try:
+        return {"filament_info": jobs.filament_info(tmp), "md5": printer_ftp.md5(tmp)}
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+@app.get("/api/printer/thumbnail", dependencies=[Depends(auth)])
+async def printer_thumbnail(ip: str, code: str, path: str):
+    tmp = await _fetch_printer_file(ip, code, path)
+    try:
+        png = threemf.plate_thumbnail(tmp)
+    finally:
+        tmp.unlink(missing_ok=True)
+    if png is None:
+        raise HTTPException(404, "No thumbnail")
+    return Response(png, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
+
+
+@app.get("/api/printer/download", dependencies=[Depends(auth)])
+async def printer_download(ip: str, code: str, path: str):
+    """Fetch a file (e.g. a timelapse MP4) from the printer so the phone can play it."""
+    tmp = await _fetch_printer_file(ip, code, path)
+    return FileResponse(tmp, filename=tmp.name, background=BackgroundTask(tmp.unlink, missing_ok=True))

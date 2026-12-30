@@ -34,6 +34,7 @@ struct AMSView: View {
                             HStack { slot(ext).frame(width: 80); Spacer() }
                         }
                     }
+                    InventoryCard()
                     Button { store.send(PrinterCommand.unloadFilament()) } label: {
                         Label("Unload filament", systemImage: "arrow.up.to.line").frame(maxWidth: .infinity)
                     }

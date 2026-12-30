@@ -19,10 +19,13 @@ iPhone app ──MQTT/TLS :8883──▶ printer          status, controls, AMS,
 | Controls | Pause/resume/stop (with confirm), speed profile, light, fans, temperature targets, home |
 | AMS | Spool view with remaining %, humidity, load/unload, edit material and colour, external spool |
 | Camera | Live view (inline + full screen) |
-| Files | Browse the printer's SD card |
-| Models | Browse popular/newest and search across all enabled sites at once, infinite scroll, NSFW toggle |
-| Printing | Pick file and material → slice on the proxy → per-filament AMS mapping (auto-suggested) → upload → start |
-| Alerts | Local notifications for finished/failed/paused prints (only while the app is running) |
+| Files | History with thumbnails and one-tap **reprint**; browse the SD card (reprint any `.3mf`, play timelapse videos); **import** your own STL/3MF/STEP (e.g. downloaded from MakerWorld) |
+| Models | Browse popular/newest and search all enabled sites at once, infinite scroll, NSFW toggle, **favourites** |
+| Printing | Pick file and material → optional layer height / infill / supports → slice on the proxy (results are **cached**) → per-filament AMS mapping (auto-suggested) → print options (bed leveling, flow, vibration, first-layer inspection, timelapse) → upload → start |
+| Tools | Jog X/Y/Z, home, extrude/retract, calibration, AMS RFID settings, G-code console (wrench icon on the Printer tab) |
+| Inventory | Track spools by weight, assign them to AMS slots; prints deduct estimated usage; warnings for shortfalls and low spools |
+| Alerts | Local notifications (finished/failed/paused, low AMS filament); plain-English **HMS** explanations; Live Activity + home-screen widget |
+| Push relay | The proxy can watch the printer 24/7 and push to your phone via ntfy, fire a Home Assistant webhook, and publish HA sensors over MQTT |
 
 ## Step-by-step setup
 
@@ -53,6 +56,20 @@ and takes several minutes. Do not expose port 8787 to the internet; the camera U
 On first contact the proxy pins the printer's TLS certificate in the `lantern-data` volume
 (`printer_pins.json`); delete the entry if you reset the printer.
 
+#### Optional: notifications while the app is closed, and Home Assistant
+Set these in `.env` (then `docker compose up -d`). The proxy then connects to the printer itself:
+```
+PRINTER_IP=192.168.1.50
+PRINTER_ACCESS_CODE=12345678
+PRINTER_SERIAL=01P00A000000000     # printer screen → Settings → Device
+NTFY_URL=https://ntfy.sh/my-secret-topic    # or your self-hosted ntfy topic
+HA_WEBHOOK_URL=http://homeassistant.local:8123/api/webhook/lantern
+HA_MQTT_HOST=homeassistant.local   # Mosquitto broker; also HA_MQTT_PORT/USER/PASSWORD
+```
+- **Phone push**: install the free *ntfy* iOS app and subscribe to the same topic. You get print finished/failed/paused and HMS alerts with the app closed. Use a hard-to-guess topic or self-host ntfy.
+- **Home Assistant webhook**: create an automation with a *Webhook* trigger (ID `lantern`) to react to print events.
+- **Home Assistant MQTT**: with the MQTT integration enabled, LANtern publishes discovery messages, so printer sensors (state, progress, temperatures, ETA) appear automatically.
+
 ### 2. Build the iPhone app
 Requires a Mac with Xcode 15+ and a free Apple ID (paid account not required for personal devices).
 ```
@@ -66,6 +83,8 @@ identifier → plug in the iPhone (enable *Developer Mode* in iOS Settings → P
 the run destination → **Run**. With a free Apple ID the app must be re-installed every 7 days.
 On first launch, allow **Local Network** access and notifications.
 
+**Live Activity / widget**: the project includes a `LANternWidgets` extension (lock-screen Live Activity and a home-screen widget). Select the *LANternWidgets* target and set the same Team. The Live Activity updates while the app is running (background updates would need APNs). The home-screen widget needs an **App Group** (`group.<your bundle id>`) added to both targets in *Signing & Capabilities*, which may require a paid developer account; without it the Live Activity works but the widget shows "Open LANtern".
+
 ### 3. Configure the app
 Settings tab:
 1. **Find printer on network** (or type the IP), enter the **Access code**. Serial can stay blank.
@@ -76,6 +95,10 @@ Settings tab:
 ### 4. Print a model
 Models → pick a model → choose file and material → **Slice model** → check the filament assignments →
 **Start print**. Models that are already sliced `.gcode.3mf` skip slicing.
+
+Sites without a public API (MakerWorld, Thangs) are not searchable. Download the file in Safari, then use **Files → Import**.
+To reprint: **Files → History** (or the SD card tab → tap a `.3mf`), assign filaments, **Reprint**.
+Timelapse: enable *Timelapse* before printing, then play the video from **Files → SD card → timelapse**.
 
 ## Development
 ```
@@ -93,18 +116,10 @@ The SwiftUI app target only builds on macOS/Xcode. Layout: `proxy/app` (FastAPI,
 - **Certificate changed error**: remove the printer's entry from `printer_pins.json` in the `lantern-data` volume.
 
 ## Verification status and known limits
-- Verified: proxy unit tests, Docker image build, a real OrcaSlicer slice of an STL inside the container, `LANternKit` tests on Linux.
-- **Not verified**: the SwiftUI app (only syntax-checked; needs Xcode) and any traffic to a real printer or to the Printables/Thingiverse/MyMiniFactory APIs (no network access during development). Cults3D's GraphQL field names and Printables' unofficial API are unconfirmed, and Printables' NSFW and sort arguments are unconfirmed; the proxy retries without them if rejected. Expect small fixes on first run.
-- Background push is not possible without cloud; notifications only fire while the app is alive.
-- Slicing uses one material for the whole model; multi-colour works for files already sliced or authored as multi-colour 3MF.
-- The SD-card browser is read-only.
-
-## Roadmap ideas
-- Reprint from the SD card / print history, with timelapse and thumbnails
-- Multi-colour slicing from a single-colour model (per-part filament assignment) and plate/profile options (layer height, infill, supports)
-- Favourites, collections and a local slice cache
-- Home Assistant integration (MQTT sensors, print-done automations) and a push relay for notifications while the app is closed
-- Filament inventory with spool weight tracking and low-filament warnings
-- Home-screen widget and Live Activity for print progress
-- Maintenance/HMS error lookup with plain-language explanations
-- More sources (Thangs, MakerWorld imports of files you've downloaded yourself)
+- Verified: proxy unit tests (18), Docker image build and a real OrcaSlicer slice inside the container, `LANternKit` tests (12) on Linux.
+- **Not verified**: the SwiftUI app (only syntax-checked; needs Xcode, expect compile fixes on first build), the widget extension, and any traffic to a real printer, ntfy, Home Assistant or the Printables/Thingiverse/MyMiniFactory/Cults3D APIs (no network access during development). Cults3D's GraphQL fields and Printables' NSFW/sort arguments are unconfirmed; the proxy retries without them if rejected.
+- Calibration bit flags and AMS settings commands come from community documentation; verify on your firmware.
+- Thangs and MakerWorld have no usable public API; use file import.
+- Slicing uses one material for the whole model; true multi-colour from a single-colour model isn't supported (multi-colour 3MFs and pre-sliced files work, and you can map each filament to a slot).
+- Push while the app is closed requires the proxy monitor and ntfy; Live Activities update only while the app runs.
+- Inventory deduction uses the slicer's estimate and does not detect failed prints.

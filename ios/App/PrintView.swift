@@ -21,6 +21,11 @@ struct PrintView: View {
     @State private var job: SliceJob?
     @State private var mapping: [Int] = []
     @State private var loadError: String?
+    @State private var layerHeight = 0.0          // 0 = profile default
+    @State private var infill = 0.0               // 0 = profile default
+    @State private var supports = false
+    @State private var supportsOn = false
+    @State private var options = PrinterCommand.PrintOptions()
 
     static let materials = ["PLA", "PETG", "ABS", "ASA", "TPU"]
     var trays: [AMSTray] { store.status.ams.flatMap(\.trays).filter { !$0.type.isEmpty } }
@@ -41,6 +46,13 @@ struct PrintView: View {
         }
         .screenBackground()
         .navigationTitle("Print")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { store.library.toggleFavorite(model) } label: {
+                    Image(systemName: store.library.isFavorite(model) ? "heart.fill" : "heart")
+                }
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .task { await loadFiles() }
     }
@@ -72,6 +84,7 @@ struct PrintView: View {
                 ForEach(Self.materials, id: \.self) { Text($0) }
             }
             .pickerStyle(.segmented)
+            SliceOptionsEditor(layerHeight: $layerHeight, infill: $infill, supportsOn: $supportsOn, supports: $supports)
             Button { Task { await sliceAndPrepare() } } label: {
                 Label("Slice model", systemImage: "wand.and.stars").frame(maxWidth: .infinity).padding(.vertical, 6)
             }
@@ -86,31 +99,24 @@ struct PrintView: View {
     }
 
     var mappingCard: some View {
-        Card(title: "Assign filaments", icon: "square.stack.3d.up.fill") {
-            ForEach(Array((job?.filamentInfo ?? []).enumerated()), id: \.offset) { i, use in
-                HStack {
-                    SpoolView(colorHex: use.color).frame(width: 32, height: 32)
-                    VStack(alignment: .leading) {
-                        Text("\(use.type) · \(String(format: "%.1f", use.usedG)) g").font(.subheadline.weight(.semibold))
-                        Text("Filament \(i + 1)").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Picker("Slot", selection: Binding(get: { mapping.indices.contains(i) ? mapping[i] : 254 },
-                                                      set: { if mapping.indices.contains(i) { mapping[i] = $0 } })) {
-                        ForEach(trays) { Text("AMS \($0.amsId + 1)·\($0.trayId + 1) \($0.type)").tag($0.id) }
-                        Text("External").tag(PrinterCommand.externalSpool)
-                    }
-                    .labelsHidden()
+        VStack(spacing: 16) {
+            Card(title: "Assign filaments", icon: "square.stack.3d.up.fill") {
+                MappingEditor(usage: job?.filamentInfo ?? [], mapping: $mapping, trays: trays)
+                if job?.cached == true {
+                    Label("Reused a cached slice", systemImage: "bolt.fill").font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(store.inventory.shortfalls(usage: job?.filamentInfo ?? [], mapping: mapping)) { sp in
+                    Label("\(sp.name) may run out (\(Int(sp.remainingGrams)) g left)", systemImage: "exclamationmark.triangle.fill")
+                        .font(.footnote).foregroundStyle(.orange)
                 }
             }
-            if hasDuplicateSlots {
-                Label("Two filaments share a slot", systemImage: "exclamationmark.triangle.fill")
-                    .font(.footnote).foregroundStyle(.orange)
+            Card(title: "Before printing", icon: "checklist") {
+                PrintOptionsEditor(options: $options)
+                Button { Task { await upload() } } label: {
+                    Label("Start print", systemImage: "play.fill").frame(maxWidth: .infinity).padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent).tint(.accentGreen).disabled(hasDuplicateSlots)
             }
-            Button { Task { await upload() } } label: {
-                Label("Start print", systemImage: "play.fill").frame(maxWidth: .infinity).padding(.vertical, 6)
-            }
-            .buttonStyle(.borderedProminent).tint(.accentGreen).disabled(hasDuplicateSlots)
         }
     }
 
@@ -153,7 +159,11 @@ struct PrintView: View {
         guard let proxy = store.proxy, let file else { return }
         do {
             phase = .working("Starting…")
-            var j = try await proxy.createJob(model: model, file: file, filaments: [Self.profile(for: material)])
+            let opts = ProxyClient.SliceOptions(layerHeight: layerHeight > 0 ? layerHeight : nil,
+                                                infill: infill > 0 ? Int(infill) : nil,
+                                                supports: supportsOn ? supports : nil)
+            var j = try await proxy.createJob(model: model, file: file, filaments: [Self.profile(for: material)],
+                                              options: opts)
             while !["done", "failed"].contains(j.state) {
                 phase = .working(j.state == "slicing" ? "Slicing…" : "Downloading model…")
                 try await Task.sleep(for: .seconds(2))
@@ -174,10 +184,9 @@ struct PrintView: View {
         do {
             phase = .working("Uploading to printer…")
             let up = try await proxy.upload(jobId: job.id, printerIP: store.printerIP, accessCode: store.accessCode)
-            // The printer expects -1 for the external spool in ams_mapping.
-            let amsMapping = mapping.map { $0 == PrinterCommand.externalSpool ? -1 : $0 }
-            store.send(PrinterCommand.startPrint(remoteName: up.remoteName, md5: up.md5, subtask: up.subtaskName,
-                                                 amsMapping: amsMapping))
+            let record = PrintRecord(title: model.title, source: model.provider, sdPath: "cache/\(up.remoteName)",
+                                     md5: up.md5, thumbnail: model.thumbnail, filaments: job.filamentInfo)
+            store.launch(record, mapping: mapping, options: options)
             phase = .started
         } catch {
             phase = .failed(error.localizedDescription)
@@ -191,6 +200,79 @@ struct PrintView: View {
         case "ASA": return "Bambu ASA @BBL X1C"
         case "TPU": return "Bambu TPU 95A @BBL X1C"
         default: return "Bambu PLA Basic @BBL X1C"
+        }
+    }
+}
+
+// MARK: Shared editors
+
+struct SliceOptionsEditor: View {
+    @Binding var layerHeight: Double
+    @Binding var infill: Double
+    @Binding var supportsOn: Bool
+    @Binding var supports: Bool
+
+    var body: some View {
+        DisclosureGroup("Slicing options") {
+            VStack(alignment: .leading, spacing: 10) {
+                Picker("Layer height", selection: $layerHeight) {
+                    Text("Default").tag(0.0)
+                    ForEach([0.12, 0.16, 0.20, 0.28], id: \.self) { Text(String(format: "%.2f", $0)).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Text(infill > 0 ? "Infill \(Int(infill))%" : "Infill: default").font(.footnote)
+                Slider(value: $infill, in: 0...100, step: 5)
+                Toggle("Override supports", isOn: $supportsOn)
+                if supportsOn { Toggle("Generate supports", isOn: $supports) }
+            }
+            .padding(.top, 6)
+        }
+    }
+}
+
+struct PrintOptionsEditor: View {
+    @Binding var options: PrinterCommand.PrintOptions
+
+    var body: some View {
+        Toggle("Auto bed leveling", isOn: $options.bedLeveling)
+        Toggle("Flow calibration", isOn: $options.flowCalibration)
+        Toggle("Vibration calibration", isOn: $options.vibrationCalibration)
+        Toggle("First-layer inspection", isOn: $options.layerInspect)
+        Toggle("Timelapse", isOn: $options.timelapse)
+    }
+}
+
+/// Picks the AMS slot for each filament a sliced file needs.
+struct MappingEditor: View {
+    let usage: [FilamentUse]
+    @Binding var mapping: [Int]
+    let trays: [AMSTray]
+
+    var duplicate: Bool {
+        let real = mapping.filter { $0 != PrinterCommand.externalSpool }
+        return Set(real).count != real.count
+    }
+
+    var body: some View {
+        ForEach(Array(usage.enumerated()), id: \.offset) { i, use in
+            HStack {
+                SpoolView(colorHex: use.color).frame(width: 32, height: 32)
+                VStack(alignment: .leading) {
+                    Text("\(use.type) · \(String(format: "%.1f", use.usedG)) g").font(.subheadline.weight(.semibold))
+                    Text("Filament \(i + 1)").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Picker("Slot", selection: Binding(get: { mapping.indices.contains(i) ? mapping[i] : 254 },
+                                                  set: { if mapping.indices.contains(i) { mapping[i] = $0 } })) {
+                    ForEach(trays) { Text("AMS \($0.amsId + 1)·\($0.trayId + 1) \($0.type)").tag($0.id) }
+                    Text("External").tag(PrinterCommand.externalSpool)
+                }
+                .labelsHidden()
+            }
+        }
+        if duplicate {
+            Label("Two filaments share a slot", systemImage: "exclamationmark.triangle.fill")
+                .font(.footnote).foregroundStyle(.orange)
         }
     }
 }

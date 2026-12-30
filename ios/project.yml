@@ -9,13 +9,27 @@ targets:
   LANtern:
     type: application
     platform: iOS
-    sources: [App]
+    sources: [App, Shared]
     dependencies:
       - package: LANternKit
       - package: CocoaMQTT
+      - target: LANternWidgets
     info:
       path: App/Info.plist
       properties:
         UILaunchScreen: {}
+        NSSupportsLiveActivities: true
         NSLocalNetworkUsageDescription: LANtern talks to your printer and slicing server on your local network.
-        NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true, NSAllowsArbitraryLoadsInWebContent: true }
+  LANternWidgets:
+    type: app-extension
+    platform: iOS
+    sources: [Widgets, Shared]
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: LANtern
+        NSExtension: { NSExtensionPointIdentifier: com.apple.widgetkit-extension }
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.lantern.LANtern.widgets

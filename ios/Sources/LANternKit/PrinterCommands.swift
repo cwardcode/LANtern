@@ -71,11 +71,19 @@ public enum PrinterCommand {
     /// `amsMapping[i]` is the global AMS slot for the i-th filament in the sliced file (-1 = external spool).
     public static func startPrint(remoteName: String, md5: String, subtask: String, plate: Int = 1,
                                   amsMapping: [Int], options: PrintOptions = .init()) -> [String: Any] {
-        print("project_file", [
+        startPrint(sdPath: "cache/\(remoteName)", md5: md5, subtask: subtask, plate: plate,
+                   amsMapping: amsMapping, options: options)
+    }
+
+    /// Start (or reprint) a sliced file already on the printer; `sdPath` is relative to the SD card root.
+    public static func startPrint(sdPath: String, md5: String, subtask: String, plate: Int = 1,
+                                  amsMapping: [Int], options: PrintOptions = .init()) -> [String: Any] {
+        let clean = sdPath.hasPrefix("/") ? String(sdPath.dropFirst()) : sdPath
+        return print("project_file", [
             "param": "Metadata/plate_\(plate).gcode",
             "project_id": "0", "profile_id": "0", "task_id": "0", "subtask_id": "0",
             "subtask_name": subtask, "file": "",
-            "url": "file:///sdcard/cache/\(remoteName)",
+            "url": "file:///sdcard/\(clean)",
             "md5": md5,
             "timelapse": options.timelapse, "bed_type": options.bedType,
             "bed_leveling": options.bedLeveling, "flow_cali": options.flowCalibration,
@@ -83,6 +91,37 @@ public enum PrinterCommand {
             "use_ams": amsMapping.contains { $0 >= 0 && $0 != externalSpool },
             "ams_mapping": amsMapping,
         ])
+    }
+
+    public enum Axis: String, Sendable { case x = "X", y = "Y", z = "Z" }
+
+    /// Relative jog. Z moves the bed on the X1C. Wrapped in G91/G90 so absolute mode is restored.
+    public static func jog(_ axis: Axis, mm: Double, feed: Int = 3000) -> [String: Any] {
+        gcode("G91\nG1 \(axis.rawValue)\(mm) F\(feed)\nG90")
+    }
+
+    /// Positive extrudes, negative retracts. The caller must make sure the nozzle is hot.
+    public static func extrude(mm: Double, feed: Int = 300) -> [String: Any] {
+        gcode("M83\nG1 E\(mm) F\(feed)")
+    }
+
+    /// Bit flags for the `calibration` command (from community docs; verify on your firmware).
+    public struct Calibration: OptionSet, Sendable {
+        public let rawValue: Int
+        public init(rawValue: Int) { self.rawValue = rawValue }
+        public static let lidar = Calibration(rawValue: 1)
+        public static let bedLeveling = Calibration(rawValue: 2)
+        public static let vibration = Calibration(rawValue: 4)
+        public static let motorNoise = Calibration(rawValue: 8)
+    }
+
+    public static func calibrate(_ options: Calibration) -> [String: Any] {
+        print("calibration", ["option": options.rawValue])
+    }
+
+    public static func amsSettings(amsId: Int, readOnStartup: Bool, readOnInsert: Bool, remainingEstimate: Bool) -> [String: Any] {
+        print("ams_user_setting", ["ams_id": amsId, "startup_read_option": readOnStartup,
+                                   "tray_read_option": readOnInsert, "calibrate_remain_flag": remainingEstimate])
     }
 
     public static func data(_ message: [String: Any]) -> Data {

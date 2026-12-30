@@ -9,13 +9,14 @@ class SliceError(RuntimeError):
     pass
 
 
-async def slice_model(model: Path, outdir: Path, machine: str, process: str, filaments: list[str]) -> Path:
+async def slice_model(model: Path, outdir: Path, machine: str, process: str, filaments: list[str],
+                      overrides: dict | None = None) -> Path:
     """Slice an STL/3MF/STEP with OrcaSlicer's CLI and return the .gcode.3mf path."""
     work = outdir / "profiles"
     work.mkdir(parents=True, exist_ok=True)
     try:
         m = profiles.write_flat("machine", machine, work / "machine.json")
-        p = profiles.write_flat("process", process, work / "process.json")
+        p = profiles.write_flat("process", process, work / "process.json", overrides)
         fl = [profiles.write_flat("filament", f, work / f"filament{i}.json") for i, f in enumerate(filaments)]
     except KeyError as e:
         raise SliceError(str(e)) from e
@@ -43,3 +44,18 @@ async def slice_model(model: Path, outdir: Path, machine: str, process: str, fil
         raise SliceError(f"OrcaSlicer failed (exit {proc.returncode}): {tail}")
     shutil.rmtree(work, ignore_errors=True)
     return result
+
+
+def process_overrides(layer_height: float | None = None, infill: int | None = None,
+                      supports: bool | None = None, walls: int | None = None) -> dict:
+    """Translate user-facing slice options into OrcaSlicer process keys."""
+    o: dict = {}
+    if layer_height:
+        o["layer_height"] = f"{layer_height:g}"
+    if infill is not None:
+        o["sparse_infill_density"] = f"{max(0, min(100, infill))}%"
+    if supports is not None:
+        o["enable_support"] = "1" if supports else "0"
+    if walls:
+        o["wall_loops"] = str(walls)
+    return o

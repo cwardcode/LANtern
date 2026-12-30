@@ -1,0 +1,144 @@
+"""Always-on printer watcher: push notifications (ntfy), Home Assistant webhook and MQTT discovery."""
+import json
+import logging
+import ssl
+import threading
+
+import httpx
+import paho.mqtt.client as mqtt
+
+from . import config, printer_ftp
+
+log = logging.getLogger("lantern.monitor")
+
+
+def merge_report(state: dict, report: dict) -> dict:
+    """Bambu reports are incremental; fold the keys we care about into `state`."""
+    p = report.get("print")
+    if not isinstance(p, dict):
+        return state
+    for k in ("gcode_state", "mc_percent", "mc_remaining_time", "nozzle_temper", "bed_temper",
+              "chamber_temper", "subtask_name", "layer_num", "total_layer_num"):
+        if k in p:
+            state[k] = p[k]
+    if "hms" in p:
+        state["hms"] = p["hms"]
+    return state
+
+
+def detect_events(old: dict, new: dict) -> list[tuple[str, str]]:
+    """Return (title, body) notifications for state transitions between two merged states."""
+    events = []
+    a, b, name = old.get("gcode_state"), new.get("gcode_state"), new.get("subtask_name", "")
+    if a != b and a is not None:
+        if a == "RUNNING" and b == "FINISH":
+            events.append(("Print finished", name))
+        elif b == "FAILED":
+            events.append(("Print failed", name))
+        elif a == "RUNNING" and b == "PAUSE":
+            events.append(("Print paused", f"{name}: the printer needs attention"))
+    old_hms = {(h.get("attr"), h.get("code")) for h in old.get("hms", [])}
+    for h in new.get("hms", []) if "hms" in old else []:  # skip the initial snapshot
+        if (h.get("attr"), h.get("code")) not in old_hms:
+            events.append(("Printer alert", f"HMS {h.get('attr', 0):08X}_{h.get('code', 0):08X}"))
+    return events
+
+
+class Notifier:
+    def send(self, title: str, body: str) -> None:
+        if config.NTFY_URL:
+            try:
+                httpx.post(config.NTFY_URL, content=body.encode(), headers={"Title": title}, timeout=10)
+            except httpx.HTTPError:
+                log.warning("ntfy delivery failed")
+        if config.HA_WEBHOOK_URL:
+            try:
+                httpx.post(config.HA_WEBHOOK_URL, json={"title": title, "message": body}, timeout=10)
+            except httpx.HTTPError:
+                log.warning("Home Assistant webhook failed")
+
+
+SENSORS = {
+    "gcode_state": ("State", None, None),
+    "mc_percent": ("Progress", "%", None),
+    "mc_remaining_time": ("Time remaining", "min", "duration"),
+    "nozzle_temper": ("Nozzle temperature", "°C", "temperature"),
+    "bed_temper": ("Bed temperature", "°C", "temperature"),
+    "chamber_temper": ("Chamber temperature", "°C", "temperature"),
+}
+
+
+def discovery_messages(serial: str) -> list[tuple[str, str]]:
+    """Home Assistant MQTT-discovery configs, one sensor per metric."""
+    out = []
+    for key, (name, unit, dclass) in SENSORS.items():
+        cfg = {
+            "name": f"Bambu {name}", "unique_id": f"lantern_{serial}_{key}",
+            "state_topic": f"lantern/{serial}/state", "value_template": f"{{{{ value_json.{key} }}}}",
+            "device": {"identifiers": [f"lantern_{serial}"], "name": "Bambu X1C (LANtern)", "manufacturer": "Bambu Lab"},
+        }
+        if unit:
+            cfg["unit_of_measurement"] = unit
+        if dclass:
+            cfg["device_class"] = dclass
+        out.append((f"homeassistant/sensor/lantern_{serial}_{key}/config", json.dumps(cfg)))
+    return out
+
+
+class Monitor:
+    def __init__(self, ip: str, serial: str, code: str, notifier: Notifier | None = None):
+        self.ip, self.serial, self.code = ip, serial, code
+        self.notifier = notifier or Notifier()
+        self.state: dict = {}
+        self.ha: mqtt.Client | None = None
+        self.client: mqtt.Client | None = None
+
+    def start(self) -> None:
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self) -> None:
+        try:
+            # Pin the printer's self-signed cert (trust on first use) before disabling CA verification.
+            der = ssl.PEM_cert_to_DER_cert(ssl.get_server_certificate((self.ip, 8883)))
+            printer_ftp._check_pin(self.ip, der)
+        except Exception as e:
+            log.error("monitor not started: %s", e)
+            return
+        if config.HA_MQTT_HOST:
+            self.ha = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="lantern-ha")
+            if config.HA_MQTT_USER:
+                self.ha.username_pw_set(config.HA_MQTT_USER, config.HA_MQTT_PASSWORD)
+            self.ha.connect_async(config.HA_MQTT_HOST, config.HA_MQTT_PORT)
+            self.ha.loop_start()
+            for topic, payload in discovery_messages(self.serial):
+                self.ha.publish(topic, payload, retain=True)
+        c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="lantern-monitor")
+        c.username_pw_set("bblp", self.code)
+        c.tls_set(cert_reqs=ssl.CERT_NONE)
+        c.tls_insecure_set(True)
+        c.on_connect = self._on_connect
+        c.on_message = self._on_message
+        c.reconnect_delay_set(2, 60)
+        c.connect_async(self.ip, 8883, keepalive=30)
+        self.client = c
+        c.loop_forever(retry_first_connection=True)
+
+    def _on_connect(self, client, userdata, flags, rc, props=None):
+        client.subscribe(f"device/{self.serial}/report")
+        client.publish(f"device/{self.serial}/request",
+                       json.dumps({"pushing": {"sequence_id": "0", "command": "pushall"}}))
+
+    def _on_message(self, client, userdata, msg):
+        try:
+            report = json.loads(msg.payload)
+        except ValueError:
+            return
+        self.handle(report)
+
+    def handle(self, report: dict) -> None:
+        old = dict(self.state)
+        merge_report(self.state, report)
+        for title, body in detect_events(old, self.state):
+            self.notifier.send(title, body)
+        if self.ha:
+            self.ha.publish(f"lantern/{self.serial}/state", json.dumps(self.state))
