@@ -15,6 +15,7 @@ from .providers import all_providers
 from .providers.base import ProviderUnsupported
 
 log = logging.getLogger("lantern.api")
+CAMERA_START_TIMEOUT = 20
 
 @contextlib.asynccontextmanager
 async def lifespan(_app):
@@ -47,6 +48,16 @@ def get_profiles():
     }
 
 
+def _failure_reason(error: Exception) -> str:
+    """Describe a provider failure without logging request URLs, which can carry API keys."""
+    response = getattr(error, "response", None)
+    if response is None:
+        return type(error).__name__
+    if response.headers.get("cf-mitigated") == "challenge":
+        return f"HTTP {response.status_code}, blocked by the site's Cloudflare bot challenge"
+    return f"HTTP {response.status_code}"
+
+
 @app.get("/api/search", dependencies=[Depends(auth)])
 async def search(response: FastAPIResponse, q: str = "", page: int = 1, sort: str = "relevant",
                  nsfw: bool = False, providers: str = ""):
@@ -57,8 +68,8 @@ async def search(response: FastAPIResponse, q: str = "", page: int = 1, sort: st
     async def one(n):
         try:
             return await avail[n].search(q, page, sort, nsfw)
-        except Exception:
-            log.warning("Marketplace search failed for %s", n)
+        except Exception as e:
+            log.warning("Marketplace search failed for %s: %s", n, _failure_reason(e))
             return None
 
     results = await asyncio.gather(*(one(n) for n in names))
@@ -174,16 +185,43 @@ async def camera(ip: str, code: str):
         "-i", f"rtsps://bblp:{code}@{ip}:322/streaming/live/1",
         "-an", "-vf", "fps=8,scale=960:-1", "-q:v", "6", "-f", "mpjpeg", "-boundary_tag", "frame", "-",
     ]
-    proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+    proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    errors: list[str] = []
+
+    async def drain():
+        while line := await proc.stderr.readline():
+            errors.append(line.decode(errors="replace").strip().replace(code, "***"))
+            del errors[:-5]
+
+    drainer = asyncio.create_task(drain())
+
+    async def stop():
+        if proc.returncode is None:
+            proc.kill()
+        await proc.wait()
+        await drainer
+
+    # Wait for the first frame so a failed stream is reported instead of returning an empty 200.
+    try:
+        first = await asyncio.wait_for(proc.stdout.read(65536), CAMERA_START_TIMEOUT)
+    except asyncio.TimeoutError:
+        first = b""
+    except BaseException:
+        await stop()
+        raise
+    if not first:
+        await stop()
+        detail = "; ".join(errors) or "no video received from the printer"
+        log.warning("Camera stream failed: %s", detail)
+        raise HTTPException(502, f"Camera stream failed: {detail}")
 
     async def gen():
         try:
+            yield first
             while chunk := await proc.stdout.read(65536):
                 yield chunk
         finally:
-            if proc.returncode is None:
-                proc.kill()
-                await proc.wait()
+            await stop()
 
     return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
 

@@ -52,6 +52,7 @@ final class AppStore: ObservableObject {
         mqtt?.disconnect()
         connected = false
         hasPrinterStatus = false
+        lastError = nil
         guard !printerIP.isEmpty, !accessCode.isEmpty else { return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         let c = CocoaMQTT(clientID: "lantern-\(UUID().uuidString.prefix(8))", host: printerIP, port: 8883)
@@ -67,6 +68,7 @@ final class AppStore: ObservableObject {
                 guard let self else { return }
                 self.connected = ack == .accept
                 if ack == .accept {
+                    self.lastError = nil
                     client.subscribe(self.serial.isEmpty ? "device/+/report" : "device/\(self.serial)/report")
                     self.send(PrinterCommand.pushAll())
                 } else {

@@ -3,3 +3,5 @@
 .build/
 __pycache__/
 .env
+ios/App/Info.plist
+ios/Widgets/Info.plist

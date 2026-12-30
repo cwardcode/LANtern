@@ -91,3 +91,59 @@ def test_download_credentials_stay_on_provider_hosts(tmp_path, monkeypatch, prov
     requested_url, supplied_headers = seen[0]
     assert bool(supplied_headers) == headers
     assert ("key=test-key" in requested_url) == query_key
+
+
+def test_listdir_parses_list_output(monkeypatch):
+    ftp = Mock()
+    lines = [
+        "-rw-r--r--    1 1002     1002       163056 Dec 30 16:11 Outlet Wall Plate v2.gcode.3mf",
+        "drwxr-xr-x    2 1002     1002        65536 Jan 02  2026 timelapse",
+        "total 2",
+    ]
+    ftp.retrlines.side_effect = lambda cmd, cb: [cb(line) for line in lines]
+    monkeypatch.setattr(printer_ftp, "_open", lambda *a: ftp)
+    out = printer_ftp.listdir("printer", "code", "/")
+    assert [(e["name"], e["is_dir"], e["size"]) for e in out] == [
+        ("timelapse", True, 65536),
+        ("Outlet Wall Plate v2.gcode.3mf", False, 163056),
+    ]
+    ftp.cwd.assert_called_once_with("/")
+    ftp.mlsd.assert_not_called()
+
+
+@pytest.mark.parametrize("output,status", [(b"--frame\r\n\xff\xd8x\xff\xd9", 200), (b"", 502)])
+def test_camera_reports_ffmpeg_failure_without_leaking_code(monkeypatch, output, status):
+    from fastapi.testclient import TestClient
+    from app import main
+
+    async def spawn(*cmd, **kwargs):
+        stdout, stderr = asyncio.StreamReader(), asyncio.StreamReader()
+        stdout.feed_data(output)
+        stdout.feed_eof()
+        stderr.feed_data(b"rtsps://bblp:SECRET99@printer: Connection refused\n")
+        stderr.feed_eof()
+        proc = Mock(stdout=stdout, stderr=stderr, returncode=1)
+
+        async def wait():
+            return 1
+
+        proc.wait = wait
+        return proc
+
+    monkeypatch.setattr(config, "API_TOKEN", "")
+    monkeypatch.setattr(main.asyncio, "create_subprocess_exec", spawn)
+    r = TestClient(main.app).get("/api/camera/mjpeg", params={"ip": "printer", "code": "SECRET99"})
+    assert r.status_code == status
+    if status == 200:
+        assert r.content == output
+    else:
+        assert "Connection refused" in r.json()["detail"] and "SECRET99" not in r.text
+
+
+def test_failure_reason_names_cloudflare_challenge():
+    from app import main
+
+    error = RuntimeError("https://site/?key=secret")
+    error.response = Mock(status_code=403, headers={"cf-mitigated": "challenge"})
+    assert "Cloudflare" in main._failure_reason(error)
+    assert main._failure_reason(RuntimeError("?key=secret")) == "RuntimeError"

@@ -130,8 +130,10 @@ struct ImportView: View {
     @EnvironmentObject var store: AppStore
     @State private var picking = false
     @State private var material = "PLA"
-    @State private var layerHeight = 0.0, infill = 0.0
-    @State private var supportsOn = false, supports = false
+    @State private var layerHeight = 0.0
+    @State private var infill = 0.0
+    @State private var supportsOn = false
+    @State private var supports = false
     @State private var options = PrinterCommand.PrintOptions()
     @State private var status: String?
     @State private var job: SliceJob?

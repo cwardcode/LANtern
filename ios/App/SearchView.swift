@@ -62,7 +62,7 @@ struct SearchView: View {
             .onChange(of: query) { _, q in if q.isEmpty { Task { await reload() } } }
             .onChange(of: sort) { _, _ in Task { await reload() } }
             .onChange(of: store.showNSFW) { _, _ in Task { await reload() } }
-            .refreshable { await reload() }
+            .refreshable { await Task { await reload() }.value }
             .task { if results.isEmpty { await reload() } }
             .navigationDestination(for: ModelSummary.self) { PrintView(model: $0) }
         }
@@ -113,6 +113,7 @@ struct SearchView: View {
     func fetch() async {
         guard let proxy = store.proxy else { return }
         loading = true
+        error = nil
         defer { loading = false }
         let effective = query.isEmpty && sort == .relevant ? ProxyClient.Sort.popular : sort
         do {
@@ -122,7 +123,9 @@ struct SearchView: View {
             results += batch.filter { !known.contains($0.marketplaceIdentity) }
             canLoadMore = !batch.isEmpty
             error = result.failedProviders.isEmpty ? nil :
-                "Some marketplaces failed: \(result.failedProviders.joined(separator: ", ")). Check proxy logs and credentials."
+                "Unavailable right now: \(result.failedProviders.joined(separator: ", ")). The proxy log has the reason."
+        } catch where error.isCancellation {
+            page = max(1, page - 1)
         } catch {
             self.error = error.localizedDescription
         }

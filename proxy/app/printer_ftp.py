@@ -102,19 +102,26 @@ def upload(ip: str, access_code: str, local: Path, remote_name: str) -> str:
     return remote_name
 
 
+def _parse_list_line(line: str) -> dict | None:
+    parts = line.split(maxsplit=8)
+    if len(parts) < 9 or parts[0][0] not in "-d" or parts[8] in (".", ".."):
+        return None
+    return {
+        "name": parts[8],
+        "is_dir": parts[0][0] == "d",
+        "size": int(parts[4]) if parts[4].isdigit() else 0,
+        "modified": " ".join(parts[5:8]),
+    }
+
+
 def listdir(ip: str, access_code: str, path: str = "/") -> list[dict]:
     ftp = _open(ip, access_code)
     try:
-        out = []
-        for name, facts in ftp.mlsd(path, facts=["type", "size", "modify"]):
-            if name in (".", ".."):
-                continue
-            out.append({
-                "name": name,
-                "is_dir": facts.get("type") == "dir",
-                "size": int(facts.get("size", 0) or 0),
-                "modified": facts.get("modify", ""),
-            })
+        # The printer's FTP server rejects MLSD (501), so parse the Unix-style LIST output.
+        lines: list[str] = []
+        ftp.cwd(path)
+        ftp.retrlines("LIST", lines.append)
+        out = [e for e in map(_parse_list_line, lines) if e]
         return sorted(out, key=lambda e: (not e["is_dir"], e["name"].lower()))
     finally:
         _close(ftp)

@@ -1,31 +1,91 @@
+import LANternKit
 import SwiftUI
-import WebKit
 
-/// Shows the proxy's MJPEG stream. WKWebView renders multipart/x-mixed-replace natively.
-struct MJPEGView: UIViewRepresentable {
-    let url: URL
+/// Reads the proxy's MJPEG stream and publishes the latest frame.
+@MainActor
+final class CameraStream: NSObject, ObservableObject {
+    @Published private(set) var image: UIImage?
+    @Published private(set) var error: String?
 
-    func makeUIView(context: Context) -> WKWebView {
-        let v = WKWebView()
-        v.isOpaque = false
-        v.backgroundColor = .black
-        v.scrollView.isScrollEnabled = false
-        return v
+    private var session: URLSession?
+    private var parser = MJPEGParser()
+    private var status = 200
+    private var errorBody = Data()
+
+    func start(_ url: URL) {
+        stop()
+        error = nil
+        parser = MJPEGParser()
+        status = 200
+        errorBody = Data()
+        // Delegate callbacks arrive on the main queue, matching this class's actor.
+        let s = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: .main)
+        session = s
+        s.dataTask(with: url).resume()
     }
 
-    func updateUIView(_ v: WKWebView, context: Context) {
-        guard context.coordinator.loaded != url else { return }
-        context.coordinator.loaded = url
-        let html = "<html><body style='margin:0;background:#000'><img src='\(url.absoluteString)' style='width:100%;height:100%;object-fit:contain'></body></html>"
-        v.loadHTMLString(html, baseURL: nil)
+    func stop() {
+        session?.invalidateAndCancel()
+        session = nil
+        image = nil
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
-    final class Coordinator { var loaded: URL? }
+    private func received(_ data: Data, from s: URLSession) {
+        guard s === session else { return }
+        if status >= 400 {
+            errorBody.append(data)
+        } else if let frame = parser.append(data).last, let decoded = UIImage(data: frame) {
+            image = decoded
+        }
+    }
+
+    private func finished(_ failure: Error?, from s: URLSession) {
+        guard s === session else { return }
+        if status >= 400 {
+            let detail = (try? JSONSerialization.jsonObject(with: errorBody) as? [String: Any])?["detail"] as? String
+            error = detail ?? "Proxy error \(status)"
+        } else {
+            error = failure?.localizedDescription ?? "The camera stream ended."
+        }
+        stop()
+    }
+}
+
+extension CameraStream: URLSessionDataDelegate {
+    nonisolated func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                                completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        let code = (response as? HTTPURLResponse)?.statusCode ?? 200
+        MainActor.assumeIsolated { if session === self.session { status = code } }
+        completionHandler(.allow)
+    }
+
+    nonisolated func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        MainActor.assumeIsolated { received(data, from: session) }
+    }
+
+    nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        MainActor.assumeIsolated { finished(error, from: session) }
+    }
+}
+
+private struct CameraFrame: View {
+    @ObservedObject var stream: CameraStream
+
+    var body: some View {
+        if let image = stream.image {
+            Image(uiImage: image).resizable().scaledToFit()
+        } else if let error = stream.error {
+            Label(error, systemImage: "video.slash.fill")
+                .font(.footnote).foregroundStyle(.white).padding()
+        } else {
+            ProgressView().tint(.white)
+        }
+    }
 }
 
 struct CameraCard: View {
     @EnvironmentObject var store: AppStore
+    @StateObject private var stream = CameraStream()
     @State private var live = false
     @State private var fullscreen = false
 
@@ -35,10 +95,10 @@ struct CameraCard: View {
         Card(title: "Camera", icon: "video.fill") {
             ZStack {
                 RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.black)
-                if live, let url {
-                    MJPEGView(url: url).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                if live {
+                    CameraFrame(stream: stream).clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 } else {
-                    Button { live = true } label: {
+                    Button(action: play) {
                         VStack(spacing: 8) {
                             Image(systemName: "play.circle.fill").font(.system(size: 44))
                             Text("Start live view").font(.footnote)
@@ -53,20 +113,31 @@ struct CameraCard: View {
                 HStack {
                     Button("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") { fullscreen = true }
                     Spacer()
-                    Button("Stop", systemImage: "stop.circle") { live = false }
+                    if stream.error != nil { Button("Retry", systemImage: "arrow.clockwise", action: play) }
+                    Button("Stop", systemImage: "stop.circle") { live = false; stream.stop() }
                 }
                 .buttonStyle(.bordered).font(.footnote)
             }
         }
-        .onDisappear { live = false }
+        .onDisappear {
+            guard !fullscreen else { return }
+            live = false
+            stream.stop()
+        }
         .fullScreenCover(isPresented: $fullscreen) {
             ZStack(alignment: .topTrailing) {
                 Color.black.ignoresSafeArea()
-                if let url { MJPEGView(url: url).ignoresSafeArea() }
+                CameraFrame(stream: stream).frame(maxWidth: .infinity, maxHeight: .infinity)
                 Button { fullscreen = false } label: {
                     Image(systemName: "xmark.circle.fill").font(.title).foregroundStyle(.white).padding()
                 }
             }
         }
+    }
+
+    private func play() {
+        guard let url else { return }
+        live = true
+        stream.start(url)
     }
 }

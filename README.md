@@ -120,7 +120,8 @@ The SwiftUI app target only builds on macOS/Xcode. Layout: `proxy/app` (FastAPI,
 - **Offline / refused**: re-check the access code; confirm LAN-only mode and that the phone is on the same network. Accept the Local Network prompt (Settings → LANtern).
 - **No models**: open `http://server:8787/health`; with no tokens only Printables is enabled.
 - **Marketplace unavailable**: a provider failure is shown in Models and logged by the proxy; `/health` only reports configured providers, not API connectivity.
-- **Camera blank**: the proxy needs to reach the printer on port 322, and the printer's "LAN mode liveview" must be on.
+- **Thingiverse unavailable**: `api.thingiverse.com` can answer servers with a Cloudflare bot challenge (HTTP 403, seen December 2026) even with a valid token. The proxy log says so; it does not try to get around the block. Remove `THINGIVERSE_TOKEN` to hide the provider.
+- **Camera blank**: the app shows the proxy's error; the proxy needs to reach the printer on port 322, and the printer's "LAN mode liveview" must be on.
 - **Slicing fails**: the error text is shown in the app; check `docker compose logs`.
 - **Certificate changed error**: remove the printer's entry from `printer_pins.json` in the `lantern-data` volume.
 

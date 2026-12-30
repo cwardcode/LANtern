@@ -242,3 +242,8 @@ struct AnyEncodable: Encodable {
     init(_ v: Encodable) { value = v }
     func encode(to encoder: Encoder) throws { try value.encode(to: encoder) }
 }
+
+public extension Error {
+    /// True when a request was abandoned by the app itself, which is not worth showing to the user.
+    var isCancellation: Bool { self is CancellationError || (self as? URLError)?.code == .cancelled }
+}

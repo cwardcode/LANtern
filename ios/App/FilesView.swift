@@ -59,7 +59,8 @@ private struct FolderView: View {
             else if items.isEmpty && error == nil { ContentUnavailableView("Empty folder", systemImage: "folder") }
         }
         .navigationTitle(title)
-        .refreshable { await load() }
+        // Unstructured task: printer status updates redraw the view and would cancel the refresh.
+        .refreshable { await Task { await load() }.value }
         .task { await load() }
     }
 
@@ -95,10 +96,11 @@ private struct FolderView: View {
 
     func load() async {
         loading = true
+        error = nil
         defer { loading = false }
         do {
             items = try await store.proxy?.printerFiles(printerIP: store.printerIP, accessCode: store.accessCode, path: path) ?? []
-            error = nil
+        } catch where error.isCancellation {
         } catch {
             self.error = error.localizedDescription
         }
