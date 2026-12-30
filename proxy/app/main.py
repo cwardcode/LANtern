@@ -1,8 +1,10 @@
 import asyncio
 import contextlib
+import io
 import itertools
 import logging
 import tempfile
+import zipfile
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response as FastAPIResponse
@@ -226,15 +228,38 @@ async def camera(ip: str, code: str):
     return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
 
 
+def _unzip(body: bytes, member: str) -> tuple[str, bytes]:
+    """Pick the model out of a ZIP; 409 lists the choices when there is more than one."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(body)) as z:
+            names = jobs.zip_models(z)
+            if not names:
+                raise HTTPException(415, "The ZIP has no STL, 3MF or STEP file")
+            if not member and len(names) > 1:
+                raise HTTPException(409, {"choose": names})
+            name = member or names[0]
+            if name not in names:
+                raise HTTPException(404, "That file is not in the ZIP")
+            if z.getinfo(name).file_size > config.MAX_DOWNLOAD_BYTES:
+                raise HTTPException(413, "Oversized file in ZIP")
+            return Path(name).name, z.read(name)
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as e:  # corrupt or encrypted
+        raise HTTPException(415, "The ZIP could not be opened") from e
+
+
 @app.post("/api/jobs/import", dependencies=[Depends(auth)])
 async def import_job(request: Request, filename: str, title: str = "", machine: str = config.DEFAULT_MACHINE,
                      process: str = config.DEFAULT_PROCESS, filaments: str = config.DEFAULT_FILAMENT,
                      layer_height: float | None = None, infill: int | None = None,
-                     supports: bool | None = None, walls: int | None = None):
+                     supports: bool | None = None, walls: int | None = None, member: str = ""):
     """Slice a file the user already has (e.g. downloaded from MakerWorld); the raw file is the request body."""
     body = await request.body()
     if not body or len(body) > config.MAX_DOWNLOAD_BYTES:
         raise HTTPException(413, "Empty or oversized file")
+    if filename.lower().endswith(".zip"):
+        filename, body = _unzip(body, member)
+    elif not filename.lower().endswith(jobs.MODEL_SUFFIXES):
+        raise HTTPException(415, "Only STL, 3MF, STEP or ZIP files can be sliced")
     fl = [f for f in filaments.split(",") if f]
     job = jobs.create(title or Path(filename).stem, fl)
     job.dir.mkdir(parents=True, exist_ok=True)

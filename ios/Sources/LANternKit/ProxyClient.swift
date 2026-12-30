@@ -59,7 +59,9 @@ public struct ProxyClient: Sendable {
 
     public enum ProxyError: LocalizedError {
         case http(Int, String)
+        case chooseFile([String])
         public var errorDescription: String? {
+            if case .chooseFile = self { return "Choose a file from the ZIP." }
             if case let .http(code, msg) = self { return "Proxy error \(code): \(msg)" }
             return nil
         }
@@ -176,14 +178,29 @@ public struct ProxyClient: Sendable {
     }
 
     /// Slice a file from the phone (e.g. one downloaded from MakerWorld).
-    public func importFile(name: String, data: Data, filaments: [String], options: SliceOptions = .init()) async throws -> SliceJob {
+    /// A ZIP with several models throws `ProxyError.chooseFile`; call again with `member`.
+    public func importFile(name: String, data: Data, filaments: [String], options: SliceOptions = .init(),
+                           title: String = "", member: String = "") async throws -> SliceJob {
         var q: [URLQueryItem] = [.init(name: "filename", value: name), .init(name: "filaments", value: filaments.joined(separator: ","))]
         if let v = options.layerHeight { q.append(.init(name: "layer_height", value: String(v))) }
         if let v = options.infill { q.append(.init(name: "infill", value: String(v))) }
         if let v = options.supports { q.append(.init(name: "supports", value: v ? "true" : "false")) }
         if let v = options.walls { q.append(.init(name: "walls", value: String(v))) }
-        let d = try await request("api/jobs/import", query: q, method: "POST", rawBody: data)
+        if !title.isEmpty { q.append(.init(name: "title", value: title)) }
+        if !member.isEmpty { q.append(.init(name: "member", value: member)) }
+        let d: Data
+        do {
+            d = try await request("api/jobs/import", query: q, method: "POST", rawBody: data)
+        } catch let ProxyError.http(409, body) {
+            guard let names = Self.zipChoices(body) else { throw ProxyError.http(409, body) }
+            throw ProxyError.chooseFile(names)
+        }
         return try JSONDecoder().decode(SliceJob.self, from: d)
+    }
+
+    static func zipChoices(_ body: String) -> [String]? {
+        struct Reply: Decodable { struct Detail: Decodable { let choose: [String] }; let detail: Detail }
+        return (try? JSONDecoder().decode(Reply.self, from: Data(body.utf8)))?.detail.choose
     }
 
     public struct PrinterFileInfo: Codable, Sendable {

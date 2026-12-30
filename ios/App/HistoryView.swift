@@ -128,6 +128,9 @@ struct VideoSheet: View {
 /// Pick a model file from Files (e.g. downloaded from MakerWorld), slice it, and print.
 struct ImportView: View {
     @EnvironmentObject var store: AppStore
+    var title = ""
+    @State var file: URL?
+    @State private var zipNames: [String] = []
     @State private var picking = false
     @State private var material = "PLA"
     @State private var layerHeight = 0.0
@@ -147,17 +150,24 @@ struct ImportView: View {
         ScrollView {
             VStack(spacing: 16) {
                 Card(title: "Import a model", icon: "square.and.arrow.down") {
-                    Text("Download a model from any site (including MakerWorld) in Safari, then choose the .stl, .3mf or .step file here.")
+                    Text("Choose an .stl, .3mf, .step or .zip file, or download one with the browser on the Models tab.")
                         .font(.footnote).foregroundStyle(.secondary)
                     Picker("Material", selection: $material) {
                         ForEach(PrintView.materials, id: \.self) { Text($0) }
                     }
                     .pickerStyle(.segmented)
                     SliceOptionsEditor(layerHeight: $layerHeight, infill: $infill, supportsOn: $supportsOn, supports: $supports)
+                    if let file {
+                        Label(file.lastPathComponent, systemImage: "doc").font(.footnote).lineLimit(2)
+                        Button { Task { await slice(file) } } label: {
+                            Label("Slice", systemImage: "wand.and.stars").frame(maxWidth: .infinity).padding(.vertical, 6)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
                     Button { picking = true } label: {
                         Label("Choose file…", systemImage: "doc.badge.plus").frame(maxWidth: .infinity).padding(.vertical, 6)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.bordered)
                 }
                 if let status { Card { HStack { if !done { ProgressView() }; Text(status) } } }
                 if let job, !done {
@@ -176,11 +186,20 @@ struct ImportView: View {
         .screenBackground()
         .navigationTitle("Import")
         .fileImporter(isPresented: $picking, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
-            if case .success(let urls) = result, let url = urls.first { Task { await slice(url) } }
+            if case .success(let urls) = result, let url = urls.first {
+                file = url
+                job = nil; status = nil
+            }
+        }
+        .confirmationDialog("Which file?", isPresented: Binding(get: { !zipNames.isEmpty }, set: { if !$0 { zipNames = [] } }),
+                            titleVisibility: .visible) {
+            ForEach(zipNames, id: \.self) { member in
+                Button(member) { if let file { Task { await slice(file, member: member) } } }
+            }
         }
     }
 
-    func slice(_ url: URL) async {
+    func slice(_ url: URL, member: String = "") async {
         guard let proxy = store.proxy else { return }
         done = false; job = nil
         do {
@@ -192,7 +211,8 @@ struct ImportView: View {
             let opts = ProxyClient.SliceOptions(layerHeight: layerHeight > 0 ? layerHeight : nil,
                                                 infill: infill > 0 ? Int(infill) : nil,
                                                 supports: supportsOn ? supports : nil)
-            var j = try await proxy.importFile(name: name, data: data, filaments: [PrintView.profile(for: material)], options: opts)
+            var j = try await proxy.importFile(name: name, data: data, filaments: [PrintView.profile(for: material)],
+                                               options: opts, title: title, member: member)
             while !["done", "failed"].contains(j.state) {
                 try await Task.sleep(for: .seconds(2))
                 j = try await proxy.job(j.id)
@@ -201,7 +221,11 @@ struct ImportView: View {
             job = j
             mapping = FilamentMapper.suggest(needed: j.filamentInfo, trays: trays)
             if mapping.isEmpty { mapping = [trays.first?.id ?? PrinterCommand.externalSpool] }
-            status = "Sliced \(name)"
+            status = "Sliced \(member.isEmpty ? name : member)"
+            done = false
+        } catch let ProxyClient.ProxyError.chooseFile(names) {
+            status = nil
+            zipNames = names
         } catch {
             status = error.localizedDescription
         }

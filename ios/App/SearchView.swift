@@ -12,6 +12,7 @@ struct SearchView: View {
     @State private var canLoadMore = true
     @State private var error: String?
     @State private var favoritesOnly = false
+    @State private var site: BrowserSite?
 
     private let columns = [GridItem(.adaptive(minimum: 160), spacing: 12)]
 
@@ -57,6 +58,14 @@ struct SearchView: View {
             }
             .screenBackground()
             .navigationTitle("Models")
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        ForEach(BrowserSite.all) { s in Button(s.name) { site = s } }
+                    } label: { Label("Browse websites", systemImage: "globe") }
+                }
+            }
+            .sheet(item: $site) { ModelBrowserView(start: $0.url) }
             .searchable(text: $query, prompt: "Search all sites")
             .onSubmit(of: .search) { Task { await reload() } }
             .onChange(of: query) { _, q in if q.isEmpty { Task { await reload() } } }

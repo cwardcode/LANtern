@@ -19,7 +19,7 @@ iPhone app ──MQTT/TLS :8883──▶ printer          status, controls, AMS,
 | Controls | Pause/resume/stop (with confirm), speed profile, light, fans, temperature targets, home |
 | AMS | Standard AMS spool view with remaining %, humidity, load/unload, edit material and colour, external spool; AMS-HT control and mapping are not supported |
 | Camera | Live view (inline + full screen) |
-| Files | History with thumbnails and one-tap **reprint**; browse the SD card (reprint any `.3mf`, play timelapse videos); **import** your own STL/3MF/STEP (e.g. downloaded from MakerWorld) |
+| Files | History with thumbnails and one-tap **reprint**; browse the SD card (reprint any `.3mf`, play timelapse videos); **import** STL/3MF/STEP/ZIP files, from Files or the in-app model browser |
 | Models | Browse popular/newest and search all enabled sites at once, infinite scroll, NSFW toggle, **favourites** |
 | Printing | Pick file and material → optional layer height / infill / supports → slice on the proxy (results are **cached**) → per-filament AMS mapping (auto-suggested) → print options (bed leveling, flow, vibration, first-layer inspection, timelapse) → upload → start |
 | Tools | Jog X/Y/Z, home, extrude/retract, calibration, AMS RFID settings, G-code console (wrench icon on the Printer tab) |
@@ -81,6 +81,8 @@ cd LANtern/ios
 xcodegen            # generates LANtern.xcodeproj (adds the CocoaMQTT package)
 open LANtern.xcodeproj
 ```
+Don't run a build made with `CODE_SIGNING_ALLOWED=NO`: it can't use the Keychain, so the access code is
+forgotten on restart.
 In Xcode: select the **LANtern** target → *Signing & Capabilities* → pick your Team and set a unique bundle
 identifier → plug in the iPhone (enable *Developer Mode* in iOS Settings → Privacy & Security) → choose it as
 the run destination → **Run**. With a free Apple ID the app must be re-installed every 7 days.
@@ -102,9 +104,14 @@ The app reports **Print request sent**, not confirmation: check the printer's sc
 to verify it actually started. History and estimated inventory deductions occur when the request
 is sent, even if the printer subsequently rejects it.
 
-MakerWorld and Thangs are not searchable here; Cults3D search is experimental and direct downloads
-are not implemented. Download an authorized model file in Safari, then use **Files → Import**.
-Other providers may also require account access or reject automated downloads.
+**Direct slicing often fails**, because sites require the download to come from you (December 2026:
+Printables asks for a human check, MyMiniFactory for a signed-in account, Cults3D has no download API).
+Instead tap **Download from website** on the model, sign in or pass the check yourself, and tap the
+site's download button. LANtern opens the Import screen with the file: choose the material and **Slice**.
+If a ZIP holds several models you're asked which one. The globe button on the Models tab browses
+Printables, MakerWorld, Thingiverse, MyMiniFactory, Cults3D and Thangs the same way. Adult content
+there follows your account settings on each site. Some sign-in providers (notably Google) refuse
+embedded browsers; use the site's email login, or download in Safari and use **Files → Import**.
 To reprint: **Files → History** (or the SD card tab → tap a `.3mf`), assign filaments, **Reprint**.
 Timelapse: enable *Timelapse* before printing, then play the video from **Files → SD card → timelapse**.
 
@@ -127,12 +134,12 @@ The SwiftUI app target only builds on macOS/Xcode. Layout: `proxy/app` (FastAPI,
 
 ## Verification status and known limits
 - **Firmware target, not a compatibility guarantee:** Bambu's [X1/X1C release history](https://wiki.bambulab.com/zh/x1/manual/X1-X1C-firmware-release-history) lists 01.12.01.00 and documents Developer Mode from 01.08.05.00. Its [Developer Mode guide](https://wiki.bambulab.com/zh/knowledge-sharing/enable-developer-mode) says LAN mode opens MQTT, live view, and FTP; it does not specify every command. See the [accessible release-history mirror](https://github.com/kuaner/bambu-wiki/blob/3fa99cd7ad603e8f0c2e1d1102ed2de66045677d/pages/zh/x1/manual/X1-X1C-firmware-release-history.md) and [guide mirror](https://github.com/kuaner/bambu-wiki/blob/3fa99cd7ad603e8f0c2e1d1102ed2de66045677d/pages/zh/knowledge-sharing/enable-developer-mode.md).
-- **Not hardware verified:** no X1C running 01.12.01.00 was available. MQTT status and controls, FTPS listing/upload/download, camera, AMS behavior, calibration and print start need tests on that firmware. A [community report](https://github.com/DMontgomery40/bambu-printer-mcp/pull/128) describes FTPS upload failures on a different X1C firmware; this does not establish behavior on 01.12.01.00.
-- The SwiftUI app and widget were syntax-checked on Linux but not built or run in Xcode. Previously, a real STL was sliced in the container; this was not a physical print.
-- Marketplace changes are based on community clients for [Printables](https://github.com/Danial-Changez/Nexus/blob/5a0b836b365077747c53a050dd334d07d1c240d6/server/models/printables.ts), [Printables downloads](https://github.com/GLechevalier/OpenGalatea/blob/76efbd933996f5bf33ab5321891804339fcae707/src/tools/printables_mcp.py), [Thingiverse](https://github.com/hanwol525/3d-scraper/blob/e613a26a7ccb417be54cce28634667d66da8f42b/providers/thingiverse.py), [MyMiniFactory](https://github.com/codeofaxel/Kiln/blob/d93f53c70d6149989f7c1f44a2df31d383c31cf0/kiln/src/kiln/marketplaces/myminifactory.py) and [Cults3D](https://github.com/Danial-Changez/Nexus/blob/5a0b836b365077747c53a050dd334d07d1c240d6/server/models/cults3d.ts). Marketplace domains did not resolve in the validation environment; none of these requests or authenticated downloads were verified live. APIs, sort options and authorization can change.
+- **Partly verified** on an X1C with 01.12.01.00 (iOS 26.5 Simulator, not a physical iPhone): MQTT status, motion and fan controls, SD card listing and file info, and the camera. **Not verified:** upload to the printer (including the FTPS 553 error [reported on other X1C firmware](https://github.com/DMontgomery40/bambu-printer-mcp/pull/128)), print start, AMS load/unload and editing, external spool commands, calibration.
+- Live marketplace search worked for Printables, MyMiniFactory and Cults3D. Thingiverse was blocked. In-app browser downloads are not yet verified against each site.
+- Marketplace changes are based on community clients for [Printables](https://github.com/Danial-Changez/Nexus/blob/5a0b836b365077747c53a050dd334d07d1c240d6/server/models/printables.ts), [Printables downloads](https://github.com/GLechevalier/OpenGalatea/blob/76efbd933996f5bf33ab5321891804339fcae707/src/tools/printables_mcp.py), [Thingiverse](https://github.com/hanwol525/3d-scraper/blob/e613a26a7ccb417be54cce28634667d66da8f42b/providers/thingiverse.py), [MyMiniFactory](https://github.com/codeofaxel/Kiln/blob/d93f53c70d6149989f7c1f44a2df31d383c31cf0/kiln/src/kiln/marketplaces/myminifactory.py) and [Cults3D](https://github.com/Danial-Changez/Nexus/blob/5a0b836b365077747c53a050dd334d07d1c240d6/server/models/cults3d.ts). APIs, sort options and authorization can change.
 - Adult filtering depends on each site's response and is **not a parental-control guarantee**. Printables and Cults3D results with unknown safety are excluded by default; Thingiverse and MyMiniFactory may omit safety information. Search with adult content enabled can still be limited by provider policies.
 - The UI disables control/mapping for nonstandard AMS units such as AMS-HT until their commands are verified. Calibration and AMS settings remain community-derived and unverified on this firmware; use caution.
-- Thangs and MakerWorld have no usable public API; use file import.
+- Thangs and MakerWorld have no usable public API; use the in-app browser or file import.
 - Slicing uses one material for the whole model; true multi-colour from a single-colour model isn't supported (multi-colour 3MFs and pre-sliced files work, and you can map each filament to a slot).
 - Push while the app is closed requires the proxy monitor and ntfy; Live Activities update only while the app runs.
 - Inventory deduction uses the slicer's estimate when a request is sent and does not detect rejected or failed prints.

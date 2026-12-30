@@ -26,6 +26,7 @@ struct PrintView: View {
     @State private var supports = false
     @State private var supportsOn = false
     @State private var options = PrinterCommand.PrintOptions()
+    @State private var browsing = false
 
     static let materials = ["PLA", "PETG", "ABS", "ASA", "TPU"]
     var trays: [AMSTray] { store.status.ams.flatMap(\.trays).filter { $0.supportsLegacyMapping && !$0.type.isEmpty } }
@@ -55,6 +56,9 @@ struct PrintView: View {
         }
         .navigationBarTitleDisplayMode(.inline)
         .task { await loadFiles() }
+        .sheet(isPresented: $browsing) {
+            if let link = model.url.flatMap(URL.init) { ModelBrowserView(start: link, title: model.title) }
+        }
     }
 
     var header: some View {
@@ -68,8 +72,8 @@ struct PrintView: View {
                     Text(model.title).font(.headline).lineLimit(2)
                     Text("\(model.provider.capitalized) · \(model.author ?? "unknown")")
                         .font(.footnote).foregroundStyle(.secondary)
-                    if let link = model.url.flatMap(URL.init) {
-                        Link("Open marketplace", destination: link).font(.footnote)
+                    if model.url.flatMap(URL.init) != nil {
+                        Button("Download from website") { browsing = true }.font(.footnote.weight(.semibold))
                     }
                 }
             }

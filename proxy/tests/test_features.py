@@ -1,3 +1,4 @@
+import io
 import asyncio
 import json
 import zipfile
@@ -101,3 +102,40 @@ def test_import_endpoint_slices_uploaded_file(tmp_path, monkeypatch):
     assert seen["args"][7] == {"sparse_infill_density": "20%", "enable_support": "1"}
     assert seen["kwargs"]["src"].read_bytes() == b"solid x"
     assert client.post("/api/jobs/import", params={"filename": "x.stl"}, content=b"").status_code == 413
+
+
+def _zip(*names):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name in names:
+            z.writestr(name, b"solid x")
+    return buf.getvalue()
+
+
+def test_import_zip_and_rejected_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "API_TOKEN", "")
+    started = []
+    monkeypatch.setattr(jobs, "start", lambda job, *a, **k: started.append(k["src"]))
+    client = TestClient(app)
+
+    def post(name, body, **params):
+        return client.post("/api/jobs/import", params={"filename": name, **params}, content=body)
+
+    many = _zip("a/part.stl", "b.3mf", "__MACOSX/a/._part.stl", "readme.txt")
+    r = post("pack.zip", many)
+    assert r.status_code == 409 and r.json()["detail"]["choose"] == ["a/part.stl", "b.3mf"]
+    r = post("pack.zip", many, member="a/part.stl")
+    assert r.status_code == 200 and r.json()["title"] == "part"
+    assert post("pack.zip", _zip("../../evil.stl")).status_code == 200
+    assert started[-1].parent.parent == tmp_path / "jobs" and started[-1].name == "evil.stl"
+    assert post("pack.zip", many, member="readme.txt").status_code == 404
+    assert post("pack.zip", _zip("readme.txt")).status_code == 415
+    assert post("pack.zip", b"not a zip").status_code == 415
+    assert post("page.html", b"<html>").status_code == 415
+
+
+def test_safe_name_keeps_extension():
+    assert jobs._safe("x" * 200 + ".stl").endswith("x.stl")
+    assert jobs._safe("x" * 200 + ".gcode.3mf").endswith(".gcode.3mf")
+    assert len(jobs._safe("x" * 200 + ".stl")) == 80

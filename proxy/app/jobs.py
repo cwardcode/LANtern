@@ -35,8 +35,24 @@ class Job:
 JOBS: dict[str, Job] = {}
 
 
+MODEL_SUFFIXES = (".stl", ".3mf", ".step", ".stp")
+
+
 def _safe(name: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", name)[:80] or "model"
+    clean = re.sub(r"[^A-Za-z0-9._-]+", "_", name)
+    if len(clean) > 80:  # keep the extension, OrcaSlicer picks the format from it
+        suffix = ".gcode.3mf" if clean.lower().endswith(".gcode.3mf") else Path(clean).suffix[:12]
+        clean = clean[: 80 - len(suffix)] + suffix
+    return clean or "model"
+
+
+def zip_models(z: zipfile.ZipFile) -> list[str]:
+    """Printable files inside a marketplace ZIP, ignoring macOS metadata."""
+    return [
+        i.filename for i in z.infolist()
+        if not i.is_dir() and i.filename.lower().endswith(MODEL_SUFFIXES)
+        and not i.filename.startswith("__MACOSX/") and not Path(i.filename).name.startswith(".")
+    ]
 
 
 async def _download(url: str, dest: Path, headers: dict | None = None):
@@ -50,28 +66,6 @@ async def _download(url: str, dest: Path, headers: dict | None = None):
                     if total > config.MAX_DOWNLOAD_BYTES:
                         raise RuntimeError("Download exceeds size limit")
                     f.write(chunk)
-
-
-def filament_info(path: Path) -> list[dict]:
-    """Read per-filament type/color/weight from a sliced 3MF's slice_info.config."""
-    try:
-        with zipfile.ZipFile(path) as z:
-            xml = z.read("Metadata/slice_info.config").decode(errors="replace")
-    except (KeyError, zipfile.BadZipFile):
-        return []
-    out = []
-    for m in re.finditer(r"<filament\b([^>]*)/?>", xml):
-        attrs = dict(re.findall(r'(\w+)="([^"]*)"', m.group(1)))
-        try:
-            out.append({
-                "id": int(attrs.get("id", len(out) + 1)),
-                "type": attrs.get("type", ""),
-                "color": attrs.get("color", "#888888").lstrip("#")[:6],
-                "used_g": float(attrs.get("used_g", 0) or 0),
-            })
-        except ValueError:
-            continue
-    return out
 
 
 def filament_info(path: Path) -> list[dict]:
