@@ -1,4 +1,7 @@
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,6 +15,15 @@ client = TestClient(app)
 
 def test_health():
     assert client.get("/health").json()["ok"] is True
+
+
+def test_empty_mqtt_port_uses_default(tmp_path):
+    env = {**os.environ, "HA_MQTT_PORT": "", "DATA_DIR": str(tmp_path)}
+    result = subprocess.run(
+        [sys.executable, "-c", "from app.config import HA_MQTT_PORT; print(HA_MQTT_PORT)"],
+        env=env, text=True, capture_output=True, check=True,
+    )
+    assert result.stdout.strip() == "1883"
 
 
 def test_auth_required(monkeypatch):
@@ -30,6 +42,23 @@ def test_search_interleaves(monkeypatch):
     monkeypatch.setattr("app.main.all_providers", lambda: {"a": P("a", 2), "b": P("b", 3)})
     r = client.get("/api/search", params={"q": "x"}).json()
     assert [x["provider"] for x in r] == ["a", "b", "a", "b", "b"]
+
+
+def test_search_reports_provider_failures(monkeypatch):
+    class Broken:
+        async def search(self, *args):
+            raise RuntimeError("unavailable")
+
+    class Empty:
+        async def search(self, *args):
+            return []
+
+    monkeypatch.setattr("app.main.all_providers", lambda: {"broken": Broken(), "empty": Empty()})
+    result = client.get("/api/search")
+    assert result.status_code == 200 and result.json() == []
+    assert result.headers["X-LANtern-Failed-Providers"] == "broken"
+    monkeypatch.setattr("app.main.all_providers", lambda: {"broken": Broken()})
+    assert client.get("/api/search").status_code == 502
 
 
 def test_profile_inheritance(tmp_path, monkeypatch):
@@ -61,26 +90,79 @@ def test_nsfw_filtered_by_default(monkeypatch):
     assert len(client.get("/api/search", params={"nsfw": "true"}).json()) == 2
 
 
-def test_cults3d_maps_results_and_skips_paid_files(monkeypatch):
+def test_cults3d_search_and_explicit_import_fallback(monkeypatch):
     import asyncio
 
     from app.providers.cults3d import Cults3DProvider
+    from app.providers.base import ProviderUnsupported
 
     p = Cults3DProvider()
 
     async def fake(query, variables):
-        if "creationsBatch" in query:
-            return {"creationsBatch": {"results": [{"identifier": "abc", "name": "Vase", "url": "u",
-                                                    "illustrationImageUrl": "i", "likesCount": 4, "creator": {"nick": "me"}}]}}
-        return {"creation": {"blueprints": [{"identifier": "1", "fileUrl": "https://x/y/vase.stl?sig=1"},
-                                            {"identifier": "2", "fileUrl": None}]}}
+        assert ("creationsSearchBatch" in query) == ("q" in variables)
+        assert ("onlySafe: $safe" in query) == ("q" in variables)
+        return {"batch": {"results": [
+            {"identifier": "abc", "name": "Vase", "url": "u", "safe": True,
+             "illustrationImageUrl": "i", "likesCount": 4, "creator": {"nick": "me"}},
+            {"identifier": "adult", "name": "Adult", "safe": False},
+            {"identifier": "unknown", "name": "Unknown"},
+        ]}}
 
     monkeypatch.setattr(p, "_gql", fake)
     r = asyncio.run(p.search("vase"))
-    assert r[0].id == "abc" and r[0].author == "me" and r[0].likes == 4
-    files = asyncio.run(p.files("abc"))
-    assert [(f.name, f.kind) for f in files] == [("vase.stl", "stl")]
-    assert asyncio.run(p.download_url("abc", "1")).startswith("https://x/y/vase.stl")
+    assert len(r) == 1 and r[0].id == "abc" and r[0].author == "me" and r[0].likes == 4
+    assert [m.nsfw for m in asyncio.run(p.search("", nsfw=True))] == [False, True, True]
+    with pytest.raises(ProviderUnsupported, match="Import"):
+        asyncio.run(p.files("abc"))
+    monkeypatch.setattr("app.main.all_providers", lambda: {"cults3d": p})
+    assert client.get("/api/models/cults3d/abc/files").status_code == 501
+
+
+def test_printables_contract_shapes_and_safety(monkeypatch):
+    import asyncio
+    from app.providers.printables import PrintablesProvider
+
+    p = PrintablesProvider()
+    calls = []
+
+    async def fake(query, variables):
+        calls.append((query, variables))
+        if "searchPrints2" in query:
+            return {"result": {"items": [{"id": 1, "name": "safe", "nsfw": False},
+                                         {"id": 2, "name": "unknown"}]}}
+        if "print(id" in query:
+            return {"print": {"otherFiles": [{"id": 9, "name": "model.3mf", "fileSize": 12}]}}
+        return {"getDownloadLink": {"ok": True, "output": {
+            "link": "https://cdn/bundle", "files": [{"id": 9, "link": "https://cdn/x"}]}}}
+
+    monkeypatch.setattr(p, "_gql", fake)
+    assert [m.id for m in asyncio.run(p.search("vase", sort="newest"))] == ["1"]
+    assert calls[-1][1]["ordering"] == "latest"
+    assert asyncio.run(p.files("1"))[0].id == "other:9"
+    assert asyncio.run(p.download_url("1", "other:9")) == "https://cdn/x"
+    assert calls[-1][1] == {"printId": "1", "source": "model_detail",
+                            "files": [{"fileType": "other", "ids": ["9"]}]}
+
+
+def test_myminifactory_files_and_download_metadata(monkeypatch):
+    import asyncio
+    from app.providers.myminifactory import MyMiniFactoryProvider
+
+    p = MyMiniFactoryProvider()
+    seen = []
+
+    async def fake(path, params=None):
+        seen.append(path)
+        if path == "/objects/10/files":
+            return {"items": [{"id": 2, "filename": "model.stl", "size": 42}]}
+        assert path == "/files/2"
+        return {"download_url": "https://cdn.example/model.stl"}
+
+    monkeypatch.setattr(p, "_get", fake)
+    assert asyncio.run(p.download_url("10", "2")) == "https://cdn.example/model.stl"
+    assert seen == ["/objects/10/files", "/files/2"]
+    with pytest.raises(RuntimeError, match="not found"):
+        asyncio.run(p.download_url("10", "3"))
 
 
 def test_cults3d_enabled_only_with_credentials(monkeypatch):

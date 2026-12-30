@@ -12,6 +12,7 @@ public struct ModelSummary: Codable, Identifiable, Hashable, Sendable {
     public let url: String?
     public let likes: Int
     public let nsfw: Bool
+    public var marketplaceIdentity: String { "\(provider):\(id)" }
 }
 
 public struct ModelFile: Codable, Identifiable, Hashable, Sendable {
@@ -66,6 +67,11 @@ public struct ProxyClient: Sendable {
 
     func request(_ path: String, query: [URLQueryItem] = [], method: String = "GET", body: Encodable? = nil,
                  rawBody: Data? = nil) async throws -> Data {
+        try await requestWithResponse(path, query: query, method: method, body: body, rawBody: rawBody).0
+    }
+
+    private func requestWithResponse(_ path: String, query: [URLQueryItem] = [], method: String = "GET",
+                                     body: Encodable? = nil, rawBody: Data? = nil) async throws -> (Data, URLResponse) {
         var comps = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { comps.queryItems = query }
         var req = URLRequest(url: comps.url!)
@@ -85,16 +91,29 @@ public struct ProxyClient: Sendable {
         if let http = resp as? HTTPURLResponse, http.statusCode >= 400 {
             throw ProxyError.http(http.statusCode, String(data: data, encoding: .utf8) ?? "")
         }
-        return data
+        return (data, resp)
     }
 
     public enum Sort: String, CaseIterable, Sendable { case relevant, popular, newest }
 
     /// Empty `query` browses (popular/newest) instead of searching.
     public func search(_ q: String = "", page: Int = 1, sort: Sort = .relevant, nsfw: Bool = false) async throws -> [ModelSummary] {
+        try await searchWithWarnings(q, page: page, sort: sort, nsfw: nsfw).models
+    }
+
+    public struct SearchResults: Sendable {
+        public let models: [ModelSummary]
+        public let failedProviders: [String]
+    }
+
+    public func searchWithWarnings(_ q: String = "", page: Int = 1, sort: Sort = .relevant,
+                                   nsfw: Bool = false) async throws -> SearchResults {
         let items: [URLQueryItem] = [.init(name: "q", value: q), .init(name: "page", value: String(page)),
                                      .init(name: "sort", value: sort.rawValue), .init(name: "nsfw", value: nsfw ? "true" : "false")]
-        return try JSONDecoder().decode([ModelSummary].self, from: try await request("api/search", query: items))
+        let (data, response) = try await requestWithResponse("api/search", query: items)
+        let failed = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-LANtern-Failed-Providers") ?? ""
+        return SearchResults(models: try JSONDecoder().decode([ModelSummary].self, from: data),
+                             failedProviders: failed.split(separator: ",").map(String.init))
     }
 
     /// MJPEG stream URL for the printer camera; the token rides in the query so `AsyncImage`-style loaders work.

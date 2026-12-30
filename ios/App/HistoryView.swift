@@ -57,7 +57,7 @@ struct ReprintSheet: View {
     @State private var error: String?
     @State private var loading = true
 
-    var trays: [AMSTray] { store.status.ams.flatMap(\.trays).filter { !$0.type.isEmpty } }
+    var trays: [AMSTray] { store.status.ams.flatMap(\.trays).filter { $0.supportsLegacyMapping && !$0.type.isEmpty } }
 
     var body: some View {
         NavigationStack {
@@ -79,8 +79,11 @@ struct ReprintSheet: View {
                                 var r = record
                                 r.md5 = md5
                                 r.filaments = usage
-                                store.launch(r, mapping: mapping, options: options)
-                                dismiss()
+                                if store.launch(r, mapping: mapping, options: options) {
+                                    dismiss()
+                                } else {
+                                    error = store.lastError ?? "Unable to send the print request"
+                                }
                             } label: {
                                 Label("Reprint", systemImage: "play.fill").frame(maxWidth: .infinity).padding(.vertical, 6)
                             }
@@ -136,7 +139,7 @@ struct ImportView: View {
     @State private var mapping: [Int] = []
     @State private var done = false
 
-    var trays: [AMSTray] { store.status.ams.flatMap(\.trays).filter { !$0.type.isEmpty } }
+    var trays: [AMSTray] { store.status.ams.flatMap(\.trays).filter { $0.supportsLegacyMapping && !$0.type.isEmpty } }
 
     var body: some View {
         ScrollView {
@@ -207,9 +210,12 @@ struct ImportView: View {
         do {
             status = "Uploading to printer…"
             let up = try await proxy.upload(jobId: job.id, printerIP: store.printerIP, accessCode: store.accessCode)
-            store.launch(PrintRecord(title: job.title, source: "import", sdPath: "cache/\(up.remoteName)",
-                                     md5: up.md5, filaments: job.filamentInfo), mapping: mapping, options: options)
-            status = "Print started"
+            guard store.launch(PrintRecord(title: job.title, source: "import", sdPath: "cache/\(up.remoteName)",
+                                           md5: up.md5, filaments: job.filamentInfo), mapping: mapping, options: options) else {
+                status = store.lastError ?? "Unable to send the print request"
+                return
+            }
+            status = "Print request sent. Check the Printer tab to confirm it started."
             done = true
         } catch {
             status = error.localizedDescription

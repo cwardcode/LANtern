@@ -3,6 +3,10 @@ from abc import ABC, abstractmethod
 from pydantic import BaseModel
 
 
+class ProviderUnsupported(RuntimeError):
+    """The provider does not expose this operation to this integration."""
+
+
 class ModelSummary(BaseModel):
     provider: str
     id: str

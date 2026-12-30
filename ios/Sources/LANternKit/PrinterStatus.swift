@@ -10,6 +10,8 @@ public struct AMSTray: Equatable, Identifiable, Sendable {
     public var infoIdx: String
     public var tempMin: Int
     public var tempMax: Int
+    /// LANtern currently implements flat mapping and load commands for standard AMS units only.
+    public var supportsLegacyMapping: Bool { (0...3).contains(amsId) && (0...3).contains(trayId) }
 }
 
 public struct AMSUnit: Equatable, Identifiable, Sendable {

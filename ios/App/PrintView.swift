@@ -28,7 +28,7 @@ struct PrintView: View {
     @State private var options = PrinterCommand.PrintOptions()
 
     static let materials = ["PLA", "PETG", "ABS", "ASA", "TPU"]
-    var trays: [AMSTray] { store.status.ams.flatMap(\.trays).filter { !$0.type.isEmpty } }
+    var trays: [AMSTray] { store.status.ams.flatMap(\.trays).filter { $0.supportsLegacyMapping && !$0.type.isEmpty } }
 
     var body: some View {
         ScrollView {
@@ -68,6 +68,9 @@ struct PrintView: View {
                     Text(model.title).font(.headline).lineLimit(2)
                     Text("\(model.provider.capitalized) · \(model.author ?? "unknown")")
                         .font(.footnote).foregroundStyle(.secondary)
+                    if let link = model.url.flatMap(URL.init) {
+                        Link("Open marketplace", destination: link).font(.footnote)
+                    }
                 }
             }
         }
@@ -129,8 +132,8 @@ struct PrintView: View {
         Card {
             VStack(spacing: 8) {
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 48)).foregroundStyle(Color.accentGreen)
-                Text("Print started").font(.headline)
-                Text("Follow progress on the Printer tab.").font(.footnote).foregroundStyle(.secondary)
+                Text("Print request sent").font(.headline)
+                Text("Check the Printer tab to confirm it started.").font(.footnote).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)
         }
@@ -186,7 +189,10 @@ struct PrintView: View {
             let up = try await proxy.upload(jobId: job.id, printerIP: store.printerIP, accessCode: store.accessCode)
             let record = PrintRecord(title: model.title, source: model.provider, sdPath: "cache/\(up.remoteName)",
                                      md5: up.md5, thumbnail: model.thumbnail, filaments: job.filamentInfo)
-            store.launch(record, mapping: mapping, options: options)
+            guard store.launch(record, mapping: mapping, options: options) else {
+                phase = .failed(store.lastError ?? "Unable to send the print request")
+                return
+            }
             phase = .started
         } catch {
             phase = .failed(error.localizedDescription)

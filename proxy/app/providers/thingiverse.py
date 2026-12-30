@@ -1,4 +1,5 @@
 import httpx
+from urllib.parse import quote
 
 from .. import config
 from .base import ModelFile, ModelProvider, ModelSummary, classify
@@ -19,7 +20,7 @@ class ThingiverseProvider(ModelProvider):
     async def search(self, query, page=1, sort="relevant", nsfw=False):
         params = {"page": page, "per_page": 20}
         if query:
-            url = f"{API}/search/{query}"
+            url = f"{API}/search/{quote(query, safe='')}"
             params["type"] = "things"
             params["sort"] = {"popular": "popular", "newest": "newest"}.get(sort, "relevant")
         else:
@@ -54,4 +55,13 @@ class ThingiverseProvider(ModelProvider):
         ]
 
     async def download_url(self, model_id, file_id):
-        return f"{API}/things/{model_id}/files/{file_id}/download"
+        async with httpx.AsyncClient(timeout=20) as c:
+            r = await c.get(f"{API}/things/{model_id}/files", headers=self._headers())
+            r.raise_for_status()
+        for item in r.json():
+            if str(item["id"]) == file_id:
+                url = item.get("direct_url") or item.get("download_url")
+                if url:
+                    return url
+                raise RuntimeError("Thingiverse did not provide a download URL for this file")
+        raise RuntimeError("Thingiverse file not found")

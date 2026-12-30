@@ -1,21 +1,22 @@
 import httpx
 
 from .. import config
-from .base import ModelFile, ModelProvider, ModelSummary, classify
+from .base import ModelProvider, ModelSummary, ProviderUnsupported
 
 GQL = "https://cults3d.com/graphql"
 
-# Unofficial field/enum names taken from Cults' public GraphQL docs; unverified against the live API.
-SORT = {"popular": "BY_DOWNLOADS", "newest": "BY_PUBLICATION", "relevant": "BY_DOWNLOADS"}
+SORT = {"popular": "BY_DOWNLOADS", "newest": "BY_PUBLICATION", "relevant": "BY_RELEVANCE"}
 SEARCH = """
-query Search($q: String, $limit: Int!, $offset: Int!, $sort: CreationSortingEnum) {
-  creationsBatch(query: $q, limit: $limit, offset: $offset, sort: $sort) {
-    results { identifier name(locale: EN) url illustrationImageUrl likesCount creator { nick } }
+query Search($q: String!, $limit: Int!, $offset: Int, $sort: CreationSortEnum, $safe: Boolean) {
+  batch: creationsSearchBatch(query: $q, limit: $limit, offset: $offset, sort: $sort, onlySafe: $safe) {
+    results { identifier name(locale: EN) url(locale: EN) illustrationImageUrl likesCount safe creator { nick } }
   }
 }"""
-FILES = """
-query Files($id: ID!) {
-  creation(id: $id) { blueprints { identifier fileUrl imageUrl } }
+BROWSE = """
+query Browse($limit: Int!, $offset: Int, $sort: CreationSortEnum, $safe: Boolean) {
+  batch: creationsBatch(limit: $limit, offset: $offset, sort: $sort, safe: $safe) {
+    results { identifier name(locale: EN) url(locale: EN) illustrationImageUrl likesCount safe creator { nick } }
+  }
 }"""
 
 
@@ -36,9 +37,13 @@ class Cults3DProvider(ModelProvider):
         return data["data"]
 
     async def search(self, query, page=1, sort="relevant", nsfw=False):
-        d = await self._gql(SEARCH, {"q": query or None, "limit": 20, "offset": (page - 1) * 20,
-                                     "sort": SORT.get(sort, "BY_DOWNLOADS")})
-        # The public schema exposes no adult flag, so nsfw results cannot be separated here.
+        variables = {"limit": 20, "offset": (page - 1) * 20,
+                     "sort": SORT.get(sort, "BY_DOWNLOADS") if query else
+                             ("BY_PUBLICATION" if sort == "newest" else "BY_DOWNLOADS"),
+                     "safe": not nsfw}
+        if query:
+            variables["q"] = query
+        d = await self._gql(SEARCH if query else BROWSE, variables)
         return [
             ModelSummary(
                 provider=self.name,
@@ -48,22 +53,14 @@ class Cults3DProvider(ModelProvider):
                 thumbnail=i.get("illustrationImageUrl"),
                 url=i.get("url"),
                 likes=i.get("likesCount") or 0,
+                nsfw=i.get("safe") is not True,
             )
-            for i in d["creationsBatch"]["results"]
+            for i in d["batch"]["results"] if nsfw or i.get("safe") is True
         ]
 
     async def files(self, model_id):
-        d = await self._gql(FILES, {"id": model_id})
-        out = []
-        for b in (d["creation"] or {}).get("blueprints") or []:
-            if b.get("fileUrl"):  # paid models expose no file URL
-                name = b["fileUrl"].split("?")[0].rsplit("/", 1)[-1] or f"{b['identifier']}.stl"
-                out.append(ModelFile(id=str(b["identifier"]), name=name, kind=classify(name)))
-        return out
+        raise ProviderUnsupported("Cults3D file downloads are not available through this integration. "
+                                  "Download the model on Cults3D and use Files → Import.")
 
     async def download_url(self, model_id, file_id):
-        d = await self._gql(FILES, {"id": model_id})
-        for b in (d["creation"] or {}).get("blueprints") or []:
-            if str(b["identifier"]) == file_id and b.get("fileUrl"):
-                return b["fileUrl"]
-        raise RuntimeError("File not available (Cults3D paid models can't be downloaded)")
+        raise ProviderUnsupported("Download the model on Cults3D and use Files → Import.")

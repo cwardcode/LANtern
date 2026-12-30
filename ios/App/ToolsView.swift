@@ -14,6 +14,10 @@ struct ToolsView: View {
     @State private var remainingEstimate = true
     @State private var confirmCalibrate = false
 
+    private var toolsAvailable: Bool {
+        store.connected && store.hasPrinterStatus && ["IDLE", "FINISH"].contains(store.status.gcodeState)
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -44,7 +48,6 @@ struct ToolsView: View {
                     toggle("Bed leveling", .bedLeveling)
                     toggle("Vibration compensation", .vibration)
                     toggle("Motor noise cancellation", .motorNoise)
-                    toggle("Micro lidar", .lidar)
                     Button("Run calibration") { confirmCalibrate = true }.disabled(calibration.isEmpty)
                 }
                 Section("AMS settings") {
@@ -64,16 +67,17 @@ struct ToolsView: View {
                         .disabled(gcode.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
+            .disabled(!toolsAvailable)
             .navigationTitle("Tools")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .confirmationDialog("Run calibration? The printer will move and heat.", isPresented: $confirmCalibrate,
                                 titleVisibility: .visible) {
                 Button("Run") { store.send(PrinterCommand.calibrate(calibration)) }
             }
-            .disabled(store.status.isPrinting)
             .safeAreaInset(edge: .bottom) {
-                if store.status.isPrinting {
-                    Text("Tools are disabled while printing").font(.footnote).padding(8)
+                if !toolsAvailable {
+                    Text("Tools require a connected printer reporting idle or finished.")
+                        .font(.footnote).padding(8)
                         .frame(maxWidth: .infinity).background(.thinMaterial)
                 }
             }

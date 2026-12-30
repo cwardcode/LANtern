@@ -21,9 +21,13 @@ struct AMSView: View {
                                                description: Text("Connect to your printer to see loaded filament."))
                     }
                     ForEach(store.status.ams) { unit in
-                        Card(title: "AMS \(unit.id + 1)", icon: "square.stack.3d.up.fill") {
+                        Card(title: (0...3).contains(unit.id) ? "AMS \(unit.id + 1)" : "Unsupported AMS \(unit.id)", icon: "square.stack.3d.up.fill") {
                             Label("Humidity level \(unit.humidity)", systemImage: "humidity.fill")
                                 .font(.footnote).foregroundStyle(.secondary)
+                            if !(0...3).contains(unit.id) {
+                                Text("This AMS type cannot yet be controlled or mapped for printing in LANtern.")
+                                    .font(.footnote).foregroundStyle(.orange)
+                            }
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
                                 ForEach(unit.trays) { slot($0) }
                             }
@@ -69,6 +73,7 @@ struct AMSView: View {
                     .stroke(active ? Color.accentGreen : .clear, lineWidth: 2)
             )
         }
+        .disabled(!t.supportsLegacyMapping && t.id != PrinterCommand.externalSpool)
     }
 }
 

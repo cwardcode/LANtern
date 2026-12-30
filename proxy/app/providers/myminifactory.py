@@ -40,15 +40,17 @@ class MyMiniFactoryProvider(ModelProvider):
         return out if nsfw else [m for m in out if not m.nsfw]
 
     async def files(self, model_id):
-        d = await self._get(f"/objects/{model_id}")
+        d = await self._get(f"/objects/{model_id}/files")
         return [
             ModelFile(id=str(f["id"]), name=f["filename"], size=f.get("size"), kind=classify(f["filename"]))
-            for f in (d.get("files") or {}).get("items", [])
+            for f in d.get("items", [])
         ]
 
     async def download_url(self, model_id, file_id):
-        d = await self._get(f"/objects/{model_id}")
-        for f in (d.get("files") or {}).get("items", []):
-            if str(f["id"]) == file_id:
-                return f["download_url"]
-        raise RuntimeError("File not found")
+        files = await self.files(model_id)
+        if not any(f.id == file_id for f in files):
+            raise RuntimeError("MyMiniFactory file not found in this model")
+        d = await self._get(f"/files/{file_id}")
+        if not d.get("download_url"):
+            raise RuntimeError("MyMiniFactory did not provide a download URL; this file may require account access")
+        return d["download_url"]

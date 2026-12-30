@@ -1,16 +1,20 @@
 import asyncio
 import contextlib
 import itertools
+import logging
 import tempfile
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response as FastAPIResponse
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from . import config, hms, jobs, monitor, printer_ftp, profiles, slicer, threemf
 from .providers import all_providers
+from .providers.base import ProviderUnsupported
+
+log = logging.getLogger("lantern.api")
 
 @contextlib.asynccontextmanager
 async def lifespan(_app):
@@ -44,7 +48,8 @@ def get_profiles():
 
 
 @app.get("/api/search", dependencies=[Depends(auth)])
-async def search(q: str = "", page: int = 1, sort: str = "relevant", nsfw: bool = False, providers: str = ""):
+async def search(response: FastAPIResponse, q: str = "", page: int = 1, sort: str = "relevant",
+                 nsfw: bool = False, providers: str = ""):
     """Search or browse (empty q) across all enabled sites, interleaving results."""
     avail = all_providers()
     names = [n for n in providers.split(",") if n in avail] or list(avail)
@@ -53,10 +58,17 @@ async def search(q: str = "", page: int = 1, sort: str = "relevant", nsfw: bool 
         try:
             return await avail[n].search(q, page, sort, nsfw)
         except Exception:
-            return []
+            log.warning("Marketplace search failed for %s", n)
+            return None
 
     results = await asyncio.gather(*(one(n) for n in names))
-    return [r for group in itertools.zip_longest(*results) for r in group if r]
+    failed = [name for name, result in zip(names, results) if result is None]
+    if failed:
+        response.headers["X-LANtern-Failed-Providers"] = ",".join(failed)
+    if not names or len(failed) == len(names):
+        raise HTTPException(502, "Marketplace search failed for all enabled providers; check proxy logs and credentials")
+    return [r for group in itertools.zip_longest(*(result for result in results if result is not None))
+            for r in group if r]
 
 
 @app.get("/api/models/{provider}/{model_id}/files", dependencies=[Depends(auth)])
@@ -64,7 +76,10 @@ async def model_files(provider: str, model_id: str):
     prov = all_providers().get(provider)
     if not prov:
         raise HTTPException(404, "Unknown provider")
-    return await prov.files(model_id)
+    try:
+        return await prov.files(model_id)
+    except ProviderUnsupported as e:
+        raise HTTPException(501, str(e)) from e
 
 
 class JobRequest(BaseModel):

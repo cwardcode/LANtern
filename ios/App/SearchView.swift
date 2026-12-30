@@ -36,9 +36,13 @@ struct SearchView: View {
                     Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).padding()
                 }
                 LazyVGrid(columns: columns, spacing: 12) {
-                    ForEach(favoritesOnly ? store.library.favorites : results) { m in
+                    ForEach(favoritesOnly ? store.library.favorites : results, id: \.marketplaceIdentity) { m in
                         NavigationLink(value: m) { tile(m) }.buttonStyle(.plain)
-                            .task { if m.id == results.last?.id { await loadMore() } }
+                            .task {
+                                if !favoritesOnly && m.marketplaceIdentity == results.last?.marketplaceIdentity {
+                                    await loadMore()
+                                }
+                            }
                     }
                 }
                 .padding()
@@ -112,11 +116,13 @@ struct SearchView: View {
         defer { loading = false }
         let effective = query.isEmpty && sort == .relevant ? ProxyClient.Sort.popular : sort
         do {
-            let batch = try await proxy.search(query, page: page, sort: effective, nsfw: store.showNSFW)
-            let known = Set(results.map(\.id))
-            results += batch.filter { !known.contains($0.id) }
+            let result = try await proxy.searchWithWarnings(query, page: page, sort: effective, nsfw: store.showNSFW)
+            let batch = result.models
+            let known = Set(results.map(\.marketplaceIdentity))
+            results += batch.filter { !known.contains($0.marketplaceIdentity) }
             canLoadMore = !batch.isEmpty
-            error = nil
+            error = result.failedProviders.isEmpty ? nil :
+                "Some marketplaces failed: \(result.failedProviders.joined(separator: ", ")). Check proxy logs and credentials."
         } catch {
             self.error = error.localizedDescription
         }

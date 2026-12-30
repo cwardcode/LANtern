@@ -7,6 +7,7 @@ import uuid
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 
@@ -122,9 +123,15 @@ async def run(job: Job, provider: str | None, model_id: str, file_id: str, file_
             job.state = "downloading"
             prov = all_providers()[provider]
             url = await prov.download_url(model_id, file_id)
-            headers = {"Authorization": f"Bearer {config.THINGIVERSE_TOKEN}"} if provider == "thingiverse" else None
-            if provider == "myminifactory":
-                url += ("&" if "?" in url else "?") + f"key={config.MMF_KEY}"
+            parsed = urlsplit(url)
+            if parsed.scheme != "https" or not parsed.hostname:
+                raise RuntimeError("Marketplace returned an invalid download URL")
+            headers = ({"Authorization": f"Bearer {config.THINGIVERSE_TOKEN}"}
+                       if provider == "thingiverse" and parsed.hostname == "api.thingiverse.com" else None)
+            if provider == "myminifactory" and parsed.hostname in {"www.myminifactory.com", "myminifactory.com"}:
+                params = [(k, v) for k, v in parse_qsl(parsed.query, keep_blank_values=True) if k != "key"]
+                params.append(("key", config.MMF_KEY))
+                url = urlunsplit(parsed._replace(query=urlencode(params)))
             src = job.dir / _safe(file_name)
             await _download(url, src, headers)
 
@@ -144,9 +151,15 @@ async def run(job: Job, provider: str | None, model_id: str, file_id: str, file_
                 shutil.copy(job.result, cached)
         job.filament_info = filament_info(job.result)
         job.state = "done"
+    except httpx.HTTPError:
+        job.state = "failed"
+        job.error = "Marketplace download failed; check the provider and its credentials."
     except Exception as e:  # surfaced to the client via /jobs/{id}
         job.state = "failed"
         job.error = str(e)
+        for secret in (config.THINGIVERSE_TOKEN, config.MMF_KEY, config.CULTS_KEY):
+            if secret:
+                job.error = job.error.replace(secret, "[redacted]")
 
 
 def create(title: str, filaments: list[str]) -> Job:

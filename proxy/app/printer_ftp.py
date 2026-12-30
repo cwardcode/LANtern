@@ -6,6 +6,7 @@ SHA-256 fingerprint on first use (trust-on-first-use) and refuse any later chang
 import ftplib
 import hashlib
 import json
+import socket
 import ssl
 import threading
 from pathlib import Path
@@ -38,12 +39,29 @@ def _check_pin(host: str, der: bytes) -> None:
 
 
 class _ImplicitFTPTLS(ftplib.FTP_TLS):
-    def connect(self, *a, **kw):
-        r = super().connect(*a, **kw)
-        self.sock = self.context.wrap_socket(self.sock, server_hostname=self.host)
-        _check_pin(self.host, self.sock.getpeercert(binary_form=True))
-        self.file = self.sock.makefile("r", encoding=self.encoding)
-        return r
+    def connect(self, host="", port=0, timeout=-999, source_address=None):
+        if host:
+            self.host = host
+        if port > 0:
+            self.port = port
+        if timeout != -999:
+            self.timeout = timeout
+        if self.timeout is not None and not self.timeout:
+            raise ValueError("Non-blocking socket (timeout=0) is not supported")
+        if source_address is not None:
+            self.source_address = source_address
+        raw = socket.create_connection((self.host, self.port), self.timeout, self.source_address)
+        try:
+            self.sock = self.context.wrap_socket(raw, server_hostname=self.host)
+            _check_pin(self.host, self.sock.getpeercert(binary_form=True))
+            self.af = self.sock.family
+            self.file = self.sock.makefile("r", encoding=self.encoding)
+            self.welcome = self.getresp()
+            return self.welcome
+        except BaseException:
+            self.close()
+            raw.close()
+            raise
 
     def ntransfercmd(self, cmd, rest=None):
         conn, size = ftplib.FTP.ntransfercmd(self, cmd, rest)
@@ -57,9 +75,13 @@ def _open(ip: str, access_code: str) -> _ImplicitFTPTLS:
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE  # identity is enforced by fingerprint pinning in _check_pin
     ftp = _ImplicitFTPTLS(context=ctx)
-    ftp.connect(ip, 990, timeout=30)
-    ftp.login("bblp", access_code)
-    ftp.prot_p()
+    try:
+        ftp.connect(ip, 990, timeout=30)
+        ftp.login("bblp", access_code)
+        ftp.prot_p()
+    except Exception:
+        ftp.close()
+        raise
     return ftp
 
 

@@ -53,4 +53,23 @@ final class PrinterStatusTests: XCTestCase {
         let json = #"{"provider":"printables","id":"1","title":"t","author":null,"thumbnail":null,"url":null,"likes":3,"nsfw":true}"#
         XCTAssertTrue(try JSONDecoder().decode(ModelSummary.self, from: Data(json.utf8)).nsfw)
     }
+
+    func testStandardAMSMappingExcludesOtherUnitTypes() {
+        var s = PrinterStatus()
+        s.apply(report: ["print": ["ams": ["ams": [
+            ["id": "0", "tray": [["id": "0", "tray_type": "PLA"]]],
+            ["id": "128", "tray": [["id": "0", "tray_type": "PLA"]]]
+        ]]]])
+        XCTAssertTrue(s.ams[0].trays[0].supportsLegacyMapping)
+        XCTAssertFalse(s.ams[1].trays[0].supportsLegacyMapping)
+    }
+
+    func testMarketplaceIdentityIncludesProvider() throws {
+        let decoder = JSONDecoder()
+        let a = #"{"provider":"one","id":"1","title":"t","author":null,"thumbnail":null,"url":null,"likes":0,"nsfw":false}"#
+        let b = #"{"provider":"two","id":"1","title":"t","author":null,"thumbnail":null,"url":null,"likes":0,"nsfw":false}"#
+        let first = try decoder.decode(ModelSummary.self, from: Data(a.utf8))
+        let second = try decoder.decode(ModelSummary.self, from: Data(b.utf8))
+        XCTAssertNotEqual(first.marketplaceIdentity, second.marketplaceIdentity)
+    }
 }

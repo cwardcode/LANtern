@@ -6,7 +6,7 @@ struct InventoryCard: View {
     @EnvironmentObject var store: AppStore
     @State private var adding = false
 
-    var slots: [AMSTray] { store.status.ams.flatMap(\.trays) }
+    var slots: [AMSTray] { store.status.ams.flatMap(\.trays).filter(\.supportsLegacyMapping) }
 
     var body: some View {
         Card(title: "Spool inventory", icon: "scalemass.fill") {

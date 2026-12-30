@@ -7,20 +7,20 @@ MEDIA = "https://media.printables.com/"
 
 # Unofficial API; queries may need adjusting if Printables changes its schema.
 SEARCH = """
-query Search($q: String, $limit: Int!, $offset: Int!, $ordering: String, $nsfw: Boolean) {
-  result: searchPrints2(query: $q, limit: $limit, offset: $offset, ordering: $ordering, nsfw: $nsfw) {
+query Search($q: String!, $limit: Int, $offset: Int, $ordering: SearchChoicesEnum) {
+  result: searchPrints2(query: $q, printType: print, limit: $limit, offset: $offset, ordering: $ordering) {
     items { id name slug likesCount nsfw image { filePath } user { publicUsername } }
   }
 }"""
-ORDERING = {"popular": "-likes_count_today", "newest": "-first_publish", "relevant": "best_match"}
+ORDERING = {"popular": "popular", "newest": "latest", "relevant": "best_match"}
 FILES = """
 query Files($id: ID!) {
-  print(id: $id) { stls { id name fileSize } gcodes { id name fileSize } slas { id name fileSize } }
+  print(id: $id) { stls { id name fileSize } gcodes { id name fileSize } slas { id name fileSize } otherFiles { id name fileSize } }
 }"""
 LINK = """
-mutation Link($id: ID!, $printId: ID!, $fileType: DownloadFileTypeEnum!) {
-  getDownloadLink(id: $id, printId: $printId, fileType: $fileType, source: model_detail) {
-    ok output { link }
+mutation Link($printId: ID!, $source: DownloadSourceEnum!, $files: [DownloadFileInput]) {
+  getDownloadLink(printId: $printId, source: $source, files: $files) {
+    ok output { link files { id link } }
   }
 }"""
 
@@ -38,15 +38,9 @@ class PrintablesProvider(ModelProvider):
         return data["data"]
 
     async def search(self, query, page=1, sort="relevant", nsfw=False):
-        # Unofficial API: the `nsfw` argument is unverified, so retry without it if rejected.
         vars_ = {"q": query or "", "limit": 20, "offset": (page - 1) * 20,
-                 "ordering": ORDERING.get(sort, "best_match") if query or sort != "relevant" else "-likes_count_today",
-                 "nsfw": nsfw}
-        try:
-            d = await self._gql(SEARCH, vars_)
-        except RuntimeError:
-            vars_.pop("nsfw")
-            d = await self._gql(SEARCH.replace(", $nsfw: Boolean", "").replace(", nsfw: $nsfw", ""), vars_)
+                 "ordering": ORDERING.get(sort, "best_match") if query or sort != "relevant" else "popular"}
+        d = await self._gql(SEARCH, vars_)
         out = [
             ModelSummary(
                 provider=self.name,
@@ -56,7 +50,7 @@ class PrintablesProvider(ModelProvider):
                 thumbnail=MEDIA + i["image"]["filePath"] if i.get("image") else None,
                 url=f"https://www.printables.com/model/{i['id']}-{i.get('slug', '')}",
                 likes=i.get("likesCount", 0),
-                nsfw=bool(i.get("nsfw", False)),
+                nsfw=i.get("nsfw") is not False,
             )
             for i in d["result"]["items"]
         ]
@@ -65,15 +59,23 @@ class PrintablesProvider(ModelProvider):
     async def files(self, model_id):
         d = await self._gql(FILES, {"id": model_id})
         out = []
-        for key, ftype in (("stls", "stl"), ("gcodes", "gcode"), ("slas", "sla")):
+        for key, ftype in (("stls", "stl"), ("gcodes", "gcode"), ("slas", "sla"), ("otherFiles", "other")):
             for f in d["print"].get(key) or []:
                 out.append(ModelFile(id=f"{ftype}:{f['id']}", name=f["name"], size=f.get("fileSize"), kind=classify(f["name"])))
         return out
 
     async def download_url(self, model_id, file_id):
         ftype, fid = file_id.split(":", 1)
-        d = await self._gql(LINK, {"id": fid, "printId": model_id, "fileType": ftype})
+        d = await self._gql(LINK, {"printId": model_id, "source": "model_detail",
+                                   "files": [{"fileType": ftype, "ids": [fid]}]})
         link = d["getDownloadLink"]
         if not link["ok"]:
             raise RuntimeError("Printables refused the download link")
-        return link["output"]["link"]
+        output = link.get("output") or {}
+        files = output.get("files") or []
+        for item in files:
+            if str(item.get("id")) == fid and item.get("link"):
+                return item["link"]
+        if len(files) <= 1 and output.get("link"):
+            return output["link"]
+        raise RuntimeError("Printables did not provide a download link for the selected file")

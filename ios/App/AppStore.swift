@@ -9,6 +9,7 @@ import UserNotifications
 final class AppStore: ObservableObject {
     @Published var status = PrinterStatus()
     @Published var connected = false
+    @Published var hasPrinterStatus = false
     @Published var lastError: String?
 
     @Published var printerIP = UserDefaults.standard.string(forKey: "ip") ?? ""
@@ -49,6 +50,8 @@ final class AppStore: ObservableObject {
 
     func connect() {
         mqtt?.disconnect()
+        connected = false
+        hasPrinterStatus = false
         guard !printerIP.isEmpty, !accessCode.isEmpty else { return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         let c = CocoaMQTT(clientID: "lantern-\(UUID().uuidString.prefix(8))", host: printerIP, port: 8883)
@@ -71,7 +74,12 @@ final class AppStore: ObservableObject {
                 }
             }
         }
-        c.didDisconnect = { [weak self] _, _ in Task { @MainActor in self?.connected = false } }
+        c.didDisconnect = { [weak self] _, _ in
+            Task { @MainActor in
+                self?.connected = false
+                self?.hasPrinterStatus = false
+            }
+        }
         c.didReceiveMessage = { [weak self] _, msg, _ in
             guard let obj = try? JSONSerialization.jsonObject(with: Data(msg.payload)) as? [String: Any] else { return }
             let topicSerial = msg.topic.split(separator: "/").dropFirst().first.map(String.init)
@@ -85,6 +93,9 @@ final class AppStore: ObservableObject {
                 }
                 let before = self.status.gcodeState
                 self.status.apply(report: obj)
+                if let p = obj["print"] as? [String: Any], p["gcode_state"] is String {
+                    self.hasPrinterStatus = true
+                }
                 self.notifyIfNeeded(from: before, to: self.status.gcodeState)
                 self.liveActivity.update(self.status)
                 self.warnLowFilament()
@@ -104,23 +115,26 @@ final class AppStore: ObservableObject {
 
     /// Warn once per slot when AMS reports low filament, and when a tracked spool drops below its threshold.
     private func warnLowFilament() {
-        let low = Set(status.lowTrays().map(\.id))
-        for t in status.lowTrays() where !warnedLowSlots.contains(t.id) {
+        let trays = status.lowTrays().filter(\.supportsLegacyMapping)
+        let low = Set(trays.map(\.id))
+        for t in trays where !warnedLowSlots.contains(t.id) {
             notify("Filament running low", "AMS \(t.amsId + 1) slot \(t.trayId + 1) (\(t.type)) is at \(t.remain)%.")
         }
         warnedLowSlots = low
     }
 
     /// Sends the print command and records history, then deducts estimated usage from tracked spools.
-    func launch(_ record: PrintRecord, mapping: [Int], options: PrinterCommand.PrintOptions) {
-        send(PrinterCommand.startPrint(sdPath: record.sdPath, md5: record.md5, subtask: record.title,
-                                       amsMapping: mapping.map { $0 == PrinterCommand.externalSpool ? -1 : $0 },
-                                       options: options))
+    @discardableResult
+    func launch(_ record: PrintRecord, mapping: [Int], options: PrinterCommand.PrintOptions) -> Bool {
+        guard send(PrinterCommand.startPrint(sdPath: record.sdPath, md5: record.md5, subtask: record.title,
+                                             amsMapping: mapping.map { $0 == PrinterCommand.externalSpool ? -1 : $0 },
+                                             options: options)) else { return false }
         library.record(record)
         inventory.deduct(usage: record.filaments, mapping: mapping)
         for s in inventory.lowSpools where s.slot != nil {
             notify("Spool running low", "\(s.name) has about \(Int(s.remainingGrams)) g left.")
         }
+        return true
     }
 
     private func notifyIfNeeded(from old: String, to new: String) {
@@ -136,11 +150,19 @@ final class AppStore: ObservableObject {
         notify(title, body)
     }
 
-    func send(_ message: [String: Any]) {
+    @discardableResult
+    func send(_ message: [String: Any]) -> Bool {
         let data = PrinterCommand.data(message)
-        guard let s = String(data: data, encoding: .utf8) else { return }
-        guard !serial.isEmpty else { return }
-        mqtt?.publish("device/\(serial)/request", withString: s, qos: .qos1)
+        guard connected, let mqtt, !serial.isEmpty else {
+            lastError = "Printer is disconnected or its serial number is unknown. Reconnect before sending commands."
+            return false
+        }
+        guard !data.isEmpty, let s = String(data: data, encoding: .utf8) else {
+            lastError = "Unable to encode printer command."
+            return false
+        }
+        mqtt.publish("device/\(serial)/request", withString: s, qos: .qos1)
+        return true
     }
 }
 

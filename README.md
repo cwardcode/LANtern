@@ -17,7 +17,7 @@ iPhone app ──MQTT/TLS :8883──▶ printer          status, controls, AMS,
 |---|---|
 | Status | Progress ring, ETA, layer, state, nozzle/bed/chamber temps, fans, speed, light, HMS alerts |
 | Controls | Pause/resume/stop (with confirm), speed profile, light, fans, temperature targets, home |
-| AMS | Spool view with remaining %, humidity, load/unload, edit material and colour, external spool |
+| AMS | Standard AMS spool view with remaining %, humidity, load/unload, edit material and colour, external spool; AMS-HT control and mapping are not supported |
 | Camera | Live view (inline + full screen) |
 | Files | History with thumbnails and one-tap **reprint**; browse the SD card (reprint any `.3mf`, play timelapse videos); **import** your own STL/3MF/STEP (e.g. downloaded from MakerWorld) |
 | Models | Browse popular/newest and search all enabled sites at once, infinite scroll, NSFW toggle, **favourites** |
@@ -49,12 +49,15 @@ curl http://localhost:8787/health
 | `LANTERN_TOKEN` | Shared secret the app sends (recommended). Leave empty to disable auth. |
 | `THINGIVERSE_TOKEN` | Enables Thingiverse ([app token](https://www.thingiverse.com/developers)) |
 | `MYMINIFACTORY_KEY` | Enables MyMiniFactory ([API key](https://www.myminifactory.com/settings/developer)) |
-| `CULTS3D_USER`, `CULTS3D_KEY` | Enables Cults3D (your username and an [API key](https://cults3d.com/en/api/keys)); only free models can be downloaded |
+| `CULTS3D_USER`, `CULTS3D_KEY` | Enables experimental Cults3D search (your username and an [API key](https://cults3d.com/en/api/keys)); download on Cults3D and import the file |
 
 Printables needs no key. `/health` lists the enabled providers. The first build downloads OrcaSlicer
 and takes several minutes. Do not expose port 8787 to the internet; the camera URL carries the access code.
 On first contact the proxy pins the printer's TLS certificate in the `lantern-data` volume
 (`printer_pins.json`); delete the entry if you reset the printer.
+The iPhone MQTT client currently accepts the printer's self-signed certificate without pinning;
+use only a trusted LAN. The proxy uses HTTP by default, so credentials and tokens are visible to
+other devices on the network path.
 
 #### Optional: notifications while the app is closed, and Home Assistant
 Set these in `.env` (then `docker compose up -d`). The proxy then connects to the printer itself:
@@ -95,8 +98,13 @@ Settings tab:
 ### 4. Print a model
 Models → pick a model → choose file and material → **Slice model** → check the filament assignments →
 **Start print**. Models that are already sliced `.gcode.3mf` skip slicing.
+The app reports **Print request sent**, not confirmation: check the printer's screen or status
+to verify it actually started. History and estimated inventory deductions occur when the request
+is sent, even if the printer subsequently rejects it.
 
-Sites without a public API (MakerWorld, Thangs) are not searchable. Download the file in Safari, then use **Files → Import**.
+MakerWorld and Thangs are not searchable here; Cults3D search is experimental and direct downloads
+are not implemented. Download an authorized model file in Safari, then use **Files → Import**.
+Other providers may also require account access or reject automated downloads.
 To reprint: **Files → History** (or the SD card tab → tap a `.3mf`), assign filaments, **Reprint**.
 Timelapse: enable *Timelapse* before printing, then play the video from **Files → SD card → timelapse**.
 
@@ -111,15 +119,27 @@ The SwiftUI app target only builds on macOS/Xcode. Layout: `proxy/app` (FastAPI,
 ## Troubleshooting
 - **Offline / refused**: re-check the access code; confirm LAN-only mode and that the phone is on the same network. Accept the Local Network prompt (Settings → LANtern).
 - **No models**: open `http://server:8787/health`; with no tokens only Printables is enabled.
+- **Marketplace unavailable**: a provider failure is shown in Models and logged by the proxy; `/health` only reports configured providers, not API connectivity.
 - **Camera blank**: the proxy needs to reach the printer on port 322, and the printer's "LAN mode liveview" must be on.
 - **Slicing fails**: the error text is shown in the app; check `docker compose logs`.
 - **Certificate changed error**: remove the printer's entry from `printer_pins.json` in the `lantern-data` volume.
 
 ## Verification status and known limits
-- Verified: proxy unit tests (18), Docker image build and a real OrcaSlicer slice inside the container, `LANternKit` tests (12) on Linux.
-- **Not verified**: the SwiftUI app (only syntax-checked; needs Xcode, expect compile fixes on first build), the widget extension, and any traffic to a real printer, ntfy, Home Assistant or the Printables/Thingiverse/MyMiniFactory/Cults3D APIs (no network access during development). Cults3D's GraphQL fields and Printables' NSFW/sort arguments are unconfirmed; the proxy retries without them if rejected.
-- Calibration bit flags and AMS settings commands come from community documentation; verify on your firmware.
+- **Firmware target, not a compatibility guarantee:** Bambu's [X1/X1C release history](https://wiki.bambulab.com/zh/x1/manual/X1-X1C-firmware-release-history) lists 01.12.01.00 and documents Developer Mode from 01.08.05.00. Its [Developer Mode guide](https://wiki.bambulab.com/zh/knowledge-sharing/enable-developer-mode) says LAN mode opens MQTT, live view, and FTP; it does not specify every command. See the [accessible release-history mirror](https://github.com/kuaner/bambu-wiki/blob/3fa99cd7ad603e8f0c2e1d1102ed2de66045677d/pages/zh/x1/manual/X1-X1C-firmware-release-history.md) and [guide mirror](https://github.com/kuaner/bambu-wiki/blob/3fa99cd7ad603e8f0c2e1d1102ed2de66045677d/pages/zh/knowledge-sharing/enable-developer-mode.md).
+- **Not hardware verified:** no X1C running 01.12.01.00 was available. MQTT status and controls, FTPS listing/upload/download, camera, AMS behavior, calibration and print start need tests on that firmware. A [community report](https://github.com/DMontgomery40/bambu-printer-mcp/pull/128) describes FTPS upload failures on a different X1C firmware; this does not establish behavior on 01.12.01.00.
+- The SwiftUI app and widget were syntax-checked on Linux but not built or run in Xcode. Previously, a real STL was sliced in the container; this was not a physical print.
+- Marketplace changes are based on community clients for [Printables](https://github.com/Danial-Changez/Nexus/blob/5a0b836b365077747c53a050dd334d07d1c240d6/server/models/printables.ts), [Printables downloads](https://github.com/GLechevalier/OpenGalatea/blob/76efbd933996f5bf33ab5321891804339fcae707/src/tools/printables_mcp.py), [Thingiverse](https://github.com/hanwol525/3d-scraper/blob/e613a26a7ccb417be54cce28634667d66da8f42b/providers/thingiverse.py), [MyMiniFactory](https://github.com/codeofaxel/Kiln/blob/d93f53c70d6149989f7c1f44a2df31d383c31cf0/kiln/src/kiln/marketplaces/myminifactory.py) and [Cults3D](https://github.com/Danial-Changez/Nexus/blob/5a0b836b365077747c53a050dd334d07d1c240d6/server/models/cults3d.ts). Marketplace domains did not resolve in the validation environment; none of these requests or authenticated downloads were verified live. APIs, sort options and authorization can change.
+- Adult filtering depends on each site's response and is **not a parental-control guarantee**. Printables and Cults3D results with unknown safety are excluded by default; Thingiverse and MyMiniFactory may omit safety information. Search with adult content enabled can still be limited by provider policies.
+- The UI disables control/mapping for nonstandard AMS units such as AMS-HT until their commands are verified. Calibration and AMS settings remain community-derived and unverified on this firmware; use caution.
 - Thangs and MakerWorld have no usable public API; use file import.
 - Slicing uses one material for the whole model; true multi-colour from a single-colour model isn't supported (multi-colour 3MFs and pre-sliced files work, and you can map each filament to a slot).
 - Push while the app is closed requires the proxy monitor and ntfy; Live Activities update only while the app runs.
-- Inventory deduction uses the slicer's estimate and does not detect failed prints.
+- Inventory deduction uses the slicer's estimate when a request is sent and does not detect rejected or failed prints.
+
+### Hardware acceptance checklist
+With the printer supervised, bed clear, and no active job: enable LAN-only mode and Developer Mode;
+enable LAN live view separately if wanted. Enter IP, serial and access code, then check connection,
+temperature and AMS status against the printer screen. List the SD card and start live view. Send a
+small test print with a known standard AMS slot; verify upload and actual print start at the printer.
+Test pause/resume and reprint only after the first print works. Do not rely on manual movement,
+calibration, AMS settings, inventory deductions or unattended printing until independently verified.
