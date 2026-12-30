@@ -42,7 +42,7 @@ def sanitize_3mf(model: Path, dest: Path) -> Path:
 
 
 async def slice_model(model: Path, outdir: Path, machine: str, process: str, filaments: list[str],
-                      overrides: dict | None = None) -> Path:
+                      overrides: dict | None = None, plate: int = 1, arrange: bool = False) -> Path:
     """Slice an STL/3MF/STEP with OrcaSlicer's CLI and return the .gcode.3mf path."""
     work = outdir / "profiles"
     work.mkdir(parents=True, exist_ok=True)
@@ -56,7 +56,8 @@ async def slice_model(model: Path, outdir: Path, machine: str, process: str, fil
     out_name = "result.gcode.3mf"
     cmd = [
         "xvfb-run", "-a", config.ORCA_BIN,
-        "--slice", "1",
+        "--slice", str(plate),
+        *(["--arrange", "1"] if arrange else []),
         "--allow-newer-file",
         "--outputdir", str(outdir),
         "--export-3mf", out_name,

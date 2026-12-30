@@ -4,6 +4,13 @@ import LANternKit
 import Security
 import UserNotifications
 
+/// The sliced file behind the last print LANtern started.
+struct ActivePrint: Codable {
+    let title: String
+    let sdPath: String
+    let plate: Int
+}
+
 /// Holds connection settings and the live printer state.
 @MainActor
 final class AppStore: ObservableObject {
@@ -35,6 +42,18 @@ final class AppStore: ObservableObject {
     init() {
         library = libraryFile.load(default: Library())
         inventory = inventoryFile.load(default: Inventory())
+        liveActivity.register = { [weak self] kind, token in
+            _ = try? await self?.proxy?.registerPush(kind: kind, token: token)
+        }
+        liveActivity.observe()
+    }
+
+    /// The file being printed, if LANtern started it (the printer doesn't report a usable path).
+    var currentPrint: ActivePrint? {
+        guard let data = UserDefaults.standard.data(forKey: "activePrint"),
+              let print = try? JSONDecoder().decode(ActivePrint.self, from: data),
+              print.title == status.jobName else { return nil }
+        return print
     }
 
     var proxy: ProxyClient? {
@@ -56,6 +75,7 @@ final class AppStore: ObservableObject {
         connected = false
         hasPrinterStatus = false
         lastError = nil
+        liveActivity.resendTokens()
         guard !printerIP.isEmpty, !accessCode.isEmpty else { return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         let c = CocoaMQTT(clientID: "lantern-\(UUID().uuidString.prefix(8))", host: printerIP, port: 8883)
@@ -102,7 +122,8 @@ final class AppStore: ObservableObject {
                     self.hasPrinterStatus = true
                 }
                 self.notifyIfNeeded(from: before, to: self.status.gcodeState)
-                self.liveActivity.update(self.status)
+                // Until the first full report the state is a placeholder that would end a push-started activity.
+                if self.hasPrinterStatus { self.liveActivity.update(self.status) }
                 self.warnLowFilament()
             }
         }
@@ -131,9 +152,12 @@ final class AppStore: ObservableObject {
     /// Sends the print command and records history, then deducts estimated usage from tracked spools.
     @discardableResult
     func launch(_ record: PrintRecord, mapping: [Int], options: PrinterCommand.PrintOptions) -> Bool {
+        let plate = record.plate ?? 1
         guard send(PrinterCommand.startPrint(sdPath: record.sdPath, md5: record.md5, subtask: record.title,
-                                             amsMapping: mapping.map { $0 == PrinterCommand.externalSpool ? -1 : $0 },
+                                             plate: plate, amsMapping: mapping.map { $0 == PrinterCommand.externalSpool ? -1 : $0 },
                                              options: options)) else { return false }
+        let active = ActivePrint(title: record.title, sdPath: record.sdPath, plate: plate)
+        UserDefaults.standard.set(try? JSONEncoder().encode(active), forKey: "activePrint")
         library.record(record)
         inventory.deduct(usage: record.filaments, mapping: mapping)
         for s in inventory.lowSpools where s.slot != nil {

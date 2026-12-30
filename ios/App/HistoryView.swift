@@ -56,6 +56,8 @@ struct ReprintSheet: View {
     @State private var options = PrinterCommand.PrintOptions()
     @State private var error: String?
     @State private var loading = true
+    @State private var info: ProxyClient.PrinterFileInfo?
+    @State private var plate: Int?
 
     var trays: [AMSTray] { store.status.ams.flatMap(\.trays).filter { $0.supportsLegacyMapping && !$0.type.isEmpty } }
 
@@ -65,6 +67,16 @@ struct ReprintSheet: View {
                 VStack(spacing: 16) {
                     if loading { ProgressView() }
                     if let error { Label(error, systemImage: "xmark.octagon.fill").foregroundStyle(.red) }
+                    if let info {
+                        if let plates = info.plates, plates.count > 1 {
+                            Picker("Plate", selection: Binding(get: { plate ?? 1 }, set: { plate = $0; Task { await load() } })) {
+                                ForEach(plates, id: \.self) { Text("Plate \($0)").tag($0) }
+                            }
+                            .pickerStyle(.segmented)
+                        }
+                        PreviewCard(image: info.preview, prediction: info.prediction, weight: info.weight,
+                                    warnings: info.warnings ?? [])
+                    }
                     if !usage.isEmpty {
                         Card(title: "Assign filaments", icon: "square.stack.3d.up.fill") {
                             MappingEditor(usage: usage, mapping: $mapping, trays: trays)
@@ -79,6 +91,7 @@ struct ReprintSheet: View {
                                 var r = record
                                 r.md5 = md5
                                 r.filaments = usage
+                                r.plate = plate
                                 if store.launch(r, mapping: mapping, options: options) {
                                     dismiss()
                                 } else {
@@ -97,16 +110,24 @@ struct ReprintSheet: View {
             .navigationTitle(record.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
-            .task { await load() }
+            .task {
+                plate = record.plate
+                await load()
+            }
         }
     }
 
     func load() async {
+        loading = true
         defer { loading = false }
+        usage = []
         do {
-            let info = try await store.proxy?.printerFileInfo(printerIP: store.printerIP, accessCode: store.accessCode,
-                                                              path: record.sdPath)
-            guard let info else { return }
+            let reply = try await store.proxy?.printerFileInfo(printerIP: store.printerIP, accessCode: store.accessCode,
+                                                               path: record.sdPath, plate: plate)
+            guard let reply else { return }
+            info = reply
+            plate = reply.plate
+            let info = reply
             usage = info.filamentInfo
             md5 = info.md5
             mapping = FilamentMapper.suggest(needed: usage, trays: trays)
@@ -145,6 +166,20 @@ struct ImportView: View {
     @State private var name = ""
     @State private var mapping: [Int] = []
     @State private var done = false
+    @State private var inspection: ModelInspection?
+    @State private var member = ""
+    @State private var plate = 1
+    @State private var arrange = false
+    @State private var busy = false
+    @State private var preview: Data?
+    @State private var inspecting = false
+    @State private var inspected: String?
+    @AppStorage(SliceOptionsEditor.plateKey) private var bedType = SliceOptionsEditor.defaultPlate
+
+    /// Anything that changes the sliced result.
+    var sliceSettings: String {
+        "\(material) \(layerHeight) \(infill) \(supportsOn) \(supports) \(plate) \(arrange) \(bedType)"
+    }
 
     var trays: [AMSTray] { store.status.ams.flatMap(\.trays).filter { $0.supportsLegacyMapping && !$0.type.isEmpty } }
 
@@ -161,12 +196,23 @@ struct ImportView: View {
                     }
                     .pickerStyle(.segmented)
                     SliceOptionsEditor(layerHeight: $layerHeight, infill: $infill, supportsOn: $supportsOn, supports: $supports)
+                    if let inspection {
+                        if inspection.plates.count > 1 {
+                            PlatePicker(plates: inspection.plates, selection: $plate)
+                        }
+                        Toggle("Auto-arrange on the bed", isOn: $arrange)
+                        if inspection.needsArrange {
+                            Text("This project was laid out for the \(inspection.printerModel).")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
                     if let file {
                         Label(file.lastPathComponent, systemImage: "doc").font(.footnote).lineLimit(2)
                         Button { Task { await slice(file) } } label: {
                             Label("Slice", systemImage: "wand.and.stars").frame(maxWidth: .infinity).padding(.vertical, 6)
                         }
                         .buttonStyle(.borderedProminent)
+                        .disabled(busy || inspecting)
                     }
                     if !downloaded {
                         Button { picking = true } label: {
@@ -175,8 +221,10 @@ struct ImportView: View {
                         .buttonStyle(.bordered)
                     }
                 }
-                if let status { Card { HStack { if !done { ProgressView() }; Text(status) } } }
+                if let status { Card { HStack { if busy { ProgressView() }; Text(status) } } }
                 if let job, !done {
+                    PreviewCard(image: preview, prediction: job.prediction, weight: job.weight,
+                                warnings: job.warnings ?? [])
                     Card(title: "Assign filaments", icon: "square.stack.3d.up.fill") {
                         MappingEditor(usage: job.filamentInfo, mapping: $mapping, trays: trays)
                         ForEach(store.inventory.shortfalls(usage: job.filamentInfo, mapping: mapping)) { sp in
@@ -199,13 +247,21 @@ struct ImportView: View {
             if case .success(let urls) = result, let url = urls.first {
                 file = url
                 job = nil; status = nil
+                member = ""; inspection = nil; inspected = nil
             }
         }
         .confirmationDialog("Which file?", isPresented: Binding(get: { !zipNames.isEmpty }, set: { if !$0 { zipNames = [] } }),
                             titleVisibility: .visible) {
             ForEach(zipNames, id: \.self) { member in
-                Button(member) { if let file { Task { await slice(file, member: member) } } }
+                Button(member) {
+                    self.member = member
+                    Task { await inspect() }
+                }
             }
+        }
+        .task(id: file) { await inspect() }
+        .onChange(of: sliceSettings) {
+            if job != nil { job = nil; status = nil }
         }
     }
 
@@ -214,13 +270,40 @@ struct ImportView: View {
         return Set(real).count != real.count
     }
 
-    func slice(_ url: URL, member: String = "") async {
-        guard let proxy = store.proxy else { return }
-        done = false; job = nil
+    func read(_ url: URL) throws -> Data {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        return try Data(contentsOf: url)
+    }
+
+    /// Reads the plates so one can be chosen before slicing. Slicing still works if this fails.
+    func inspect() async {
+        // `.task` runs again when the view reappears; don't reset choices or discard a finished slice.
+        guard let file, let proxy = store.proxy, inspected != "\(file.path)|\(member)" else { return }
+        inspection = nil; plate = 1; arrange = false
+        inspecting = true
+        defer { inspecting = false }
         do {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let data = try Data(contentsOf: url)
+            let reply = try await proxy.inspect(name: file.lastPathComponent, data: try read(file), member: member)
+            inspected = "\(file.path)|\(member)"
+            guard !reply.plates.isEmpty else { return }
+            inspection = reply
+            plate = reply.plates[0].index
+            arrange = reply.needsArrange
+        } catch let ProxyClient.ProxyError.chooseFile(names) {
+            zipNames = names
+        } catch where error.isCancellation {
+        } catch {
+            status = "Couldn't read the plates: \(error.localizedDescription)"
+        }
+    }
+
+    func slice(_ url: URL) async {
+        guard let proxy = store.proxy else { return }
+        done = false; job = nil; preview = nil; busy = true
+        defer { busy = false }
+        do {
+            let data = try read(url)
             name = url.lastPathComponent
             status = "Uploading and slicing…"
             let opts = ProxyClient.SliceOptions(layerHeight: layerHeight > 0 ? layerHeight : nil,
@@ -228,17 +311,18 @@ struct ImportView: View {
                                                 supports: supportsOn ? supports : nil,
                                                 bedType: SliceOptionsEditor.selectedPlate)
             var j = try await proxy.importFile(name: name, data: data, filaments: [PrintView.profile(for: material)],
-                                               options: opts, title: model?.title ?? "", member: member)
+                                               options: opts, title: model?.title ?? "", member: member,
+                                               plate: plate, arrange: arrange)
             while !["done", "failed"].contains(j.state) {
                 try await Task.sleep(for: .seconds(2))
                 j = try await proxy.job(j.id)
             }
             if j.state == "failed" { status = j.error ?? "Slicing failed"; return }
+            preview = try? await proxy.jobPreview(j.id)
             job = j
             mapping = FilamentMapper.suggest(needed: j.filamentInfo, trays: trays)
             if mapping.isEmpty { mapping = [trays.first?.id ?? PrinterCommand.externalSpool] }
             status = "Sliced \(member.isEmpty ? name : member)"
-            done = false
         } catch let ProxyClient.ProxyError.chooseFile(names) {
             status = nil
             zipNames = names
@@ -249,11 +333,13 @@ struct ImportView: View {
 
     func start(_ job: SliceJob) async {
         guard let proxy = store.proxy else { return }
+        busy = true
+        defer { busy = false }
         do {
             status = "Uploading to printer…"
             let up = try await proxy.upload(jobId: job.id, printerIP: store.printerIP, accessCode: store.accessCode)
             guard store.launch(PrintRecord(title: job.title, source: model?.provider ?? "import", sdPath: up.remoteName,
-                                           md5: up.md5, thumbnail: model?.thumbnail, filaments: job.filamentInfo), mapping: mapping, options: options) else {
+                                           md5: up.md5, thumbnail: model?.thumbnail, filaments: job.filamentInfo, plate: job.plate), mapping: mapping, options: options) else {
                 status = store.lastError ?? "Unable to send the print request"
                 return
             }

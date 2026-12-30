@@ -7,3 +7,4 @@ ios/App/Info.plist
 ios/Widgets/Info.plist
 .swiftpm/
 ios/build/
+*.p8

@@ -18,6 +18,9 @@ public enum PrinterCommand {
     public static func resume() -> [String: Any] { print("resume", ["param": ""]) }
     public static func stop() -> [String: Any] { print("stop", ["param": ""]) }
 
+    /// Stop printing individual objects; `ids` are the slicer's label IDs.
+    public static func skipObjects(_ ids: [Int]) -> [String: Any] { print("skip_objects", ["obj_list": ids]) }
+
     /// 1 silent, 2 standard, 3 sport, 4 ludicrous
     public static func speed(level: Int) -> [String: Any] { print("print_speed", ["param": String(level)]) }
 

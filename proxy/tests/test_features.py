@@ -68,7 +68,7 @@ def test_slice_cache_reuses_result(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     calls = []
 
-    async def fake_slice(model, outdir, machine, process, filaments, overrides=None):
+    async def fake_slice(model, outdir, machine, process, filaments, overrides=None, plate=1, arrange=False):
         calls.append(overrides)
         out = outdir / "result.gcode.3mf"
         with zipfile.ZipFile(out, "w") as z:

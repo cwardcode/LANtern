@@ -2,12 +2,13 @@
 import json
 import logging
 import ssl
+import subprocess
 import threading
 
 import httpx
 import paho.mqtt.client as mqtt
 
-from . import config, printer_ftp
+from . import apns, config, printer_ftp
 
 log = logging.getLogger("lantern.monitor")
 
@@ -48,13 +49,39 @@ def detect_events(old: dict, new: dict) -> list[tuple[str, str]]:
     return events
 
 
+def snapshot(ip: str, code: str) -> bytes | None:
+    """One JPEG frame from the printer camera, or None if it can't be had quickly."""
+    cmd = ["ffmpeg", "-loglevel", "error", "-rtsp_transport", "tcp",
+           "-i", f"rtsps://bblp:{code}@{ip}:322/streaming/live/1",
+           "-frames:v", "1", "-vf", "scale=960:-1", "-f", "image2pipe", "-c:v", "mjpeg", "-"]
+    try:
+        out = subprocess.run(cmd, capture_output=True, timeout=20).stdout
+    except (OSError, subprocess.TimeoutExpired):  # never log the command: it holds the access code
+        return None
+    return out or None
+
+
 class Notifier:
+    def __init__(self, camera=None):
+        self.camera = camera
+
     def send(self, title: str, body: str) -> None:
         if config.NTFY_URL:
+            image = self.camera() if self.camera and config.NTFY_SNAPSHOT else None
             try:
-                httpx.post(config.NTFY_URL, content=body.encode(), headers={"Title": title}, timeout=10)
+                if image:
+                    # With an attachment the message travels as query parameters.
+                    httpx.put(config.NTFY_URL, content=image, timeout=20,
+                              params={"title": title, "message": body, "filename": "printer.jpg"}).raise_for_status()
+                else:
+                    httpx.post(config.NTFY_URL, content=body.encode(), headers={"Title": title}, timeout=10)
             except httpx.HTTPError:
                 log.warning("ntfy delivery failed")
+                if image:  # e.g. the server has attachments turned off
+                    try:
+                        httpx.post(config.NTFY_URL, content=body.encode(), headers={"Title": title}, timeout=10)
+                    except httpx.HTTPError:
+                        pass
         if config.HA_WEBHOOK_URL:
             try:
                 httpx.post(config.HA_WEBHOOK_URL, json={"title": title, "message": body}, timeout=10)
@@ -92,7 +119,8 @@ def discovery_messages(serial: str) -> list[tuple[str, str]]:
 class Monitor:
     def __init__(self, ip: str, serial: str, code: str, notifier: Notifier | None = None):
         self.ip, self.serial, self.code = ip, serial, code
-        self.notifier = notifier or Notifier()
+        self.notifier = notifier or Notifier(lambda: snapshot(ip, code))
+        self.pusher = apns.LiveActivityPusher()
         self.state: dict = {}
         self.ha: mqtt.Client | None = None
         self.client: mqtt.Client | None = None
@@ -139,10 +167,16 @@ class Monitor:
             return
         self.handle(report)
 
+    def _notify(self, events: list[tuple[str, str]]) -> None:
+        for title, body in events:
+            self.notifier.send(title, body)
+
     def handle(self, report: dict) -> None:
         old = dict(self.state)
         merge_report(self.state, report)
-        for title, body in detect_events(old, self.state):
-            self.notifier.send(title, body)
+        events = detect_events(old, self.state)
+        if events:  # a snapshot takes seconds, so don't hold up the MQTT thread
+            threading.Thread(target=self._notify, args=(events,), daemon=True).start()
+        self.pusher.handle(self.state)
         if self.ha:
             self.ha.publish(f"lantern/{self.serial}/state", json.dumps(self.state))

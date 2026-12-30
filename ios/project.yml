@@ -24,11 +24,13 @@ targets:
       path: App/LANtern.entitlements
       properties:
         com.apple.security.application-groups: [group.com.cwardcode.lantern]
+        aps-environment: development
     info:
       path: App/Info.plist
       properties:
         UILaunchScreen: {}
         NSSupportsLiveActivities: true
+        NSSupportsLiveActivitiesFrequentUpdates: true
         NSLocalNetworkUsageDescription: LANtern talks to your printer and slicing server on your local network.
         NSAppTransportSecurity: { NSAllowsLocalNetworking: true, NSAllowsArbitraryLoadsInWebContent: true }
   LANternWidgets:

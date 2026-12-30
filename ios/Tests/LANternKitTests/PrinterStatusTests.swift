@@ -120,3 +120,28 @@ final class PrinterStatusTests: XCTestCase {
         XCTAssertEqual(option?["sound_enable"] as? Bool, true)
     }
 }
+
+final class SkipObjectTests: XCTestCase {
+    func testSkippedObjectsAndCommand() {
+        var s = PrinterStatus()
+        s.apply(report: ["print": ["s_obj": [114, 300]]])
+        s.apply(report: ["print": ["mc_percent": 5]])
+        XCTAssertEqual(s.skippedObjects, [114, 300])
+        let print = PrinterCommand.skipObjects([114])["print"] as? [String: Any]
+        XCTAssertEqual(print?["command"] as? String, "skip_objects")
+        XCTAssertEqual(print?["obj_list"] as? [Int], [114])
+    }
+
+    func testDecodesProxyReplies() throws {
+        let inspection = try JSONDecoder().decode(ModelInspection.self, from: Data("""
+            {"plates": [{"index": 1, "name": "", "objects": ["a"], "thumbnail": "cG5n"}],
+             "printer_model": "Bambu Lab A1 mini"}
+            """.utf8))
+        XCTAssertEqual(inspection.plates.first?.thumbnail, Data("png".utf8))
+        XCTAssertTrue(inspection.needsArrange)
+        let record = try JSONDecoder().decode(PrintRecord.self, from: Data("""
+            {"id": "\(UUID().uuidString)", "date": 0, "title": "t", "source": "s", "sdPath": "p", "md5": "m", "filaments": []}
+            """.utf8))
+        XCTAssertNil(record.plate)
+    }
+}

@@ -19,6 +19,14 @@ HA_MQTT_HOST = os.getenv("HA_MQTT_HOST", "")
 HA_MQTT_PORT = int(os.getenv("HA_MQTT_PORT") or "1883")
 HA_MQTT_USER = os.getenv("HA_MQTT_USER", "")
 HA_MQTT_PASSWORD = os.getenv("HA_MQTT_PASSWORD", "")
+# Attach a camera frame to ntfy alerts (the image goes to your ntfy server).
+NTFY_SNAPSHOT = os.getenv("NTFY_SNAPSHOT", "true").lower() not in ("false", "0", "no")
+# Optional Live Activity push: an APNs auth key from your Apple developer account.
+APNS_KEY_FILE = os.getenv("APNS_KEY_FILE") or str(DATA_DIR / "apns.p8")
+APNS_KEY_ID = os.getenv("APNS_KEY_ID", "")
+APNS_TEAM_ID = os.getenv("APNS_TEAM_ID", "")
+APNS_BUNDLE_ID = os.getenv("APNS_BUNDLE_ID") or "com.cwardcode.lantern"
+APNS_SANDBOX = os.getenv("APNS_SANDBOX", "true").lower() not in ("false", "0", "no")  # true for Xcode installs
 SLICE_TIMEOUT = int(os.getenv("SLICE_TIMEOUT", "600"))
 MAX_DOWNLOAD_BYTES = int(os.getenv("MAX_DOWNLOAD_MB", "200")) * 1024 * 1024
 

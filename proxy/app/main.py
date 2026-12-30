@@ -1,18 +1,20 @@
 import asyncio
+import base64
 import contextlib
 import io
 import itertools
 import logging
+import shutil
 import tempfile
 import zipfile
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response as FastAPIResponse
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response as FastAPIResponse
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from . import config, hms, jobs, monitor, printer_ftp, profiles, slicer, threemf
+from . import apns, config, hms, jobs, monitor, printer_ftp, profiles, slicer, threemf
 from .providers import all_providers
 from .providers.base import ProviderUnsupported
 
@@ -38,6 +40,20 @@ def auth(authorization: str = Header(default=""), token: str = ""):
 @app.get("/health")
 def health():
     return {"ok": True, "providers": list(all_providers())}
+
+
+class PushRegistration(BaseModel):
+    kind: str
+    token: str
+
+
+@app.post("/api/push/register", dependencies=[Depends(auth)])
+def register_push(req: PushRegistration):
+    try:
+        apns.register(req.kind, req.token)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    return {"enabled": apns.enabled()}
 
 
 @app.get("/api/profiles", dependencies=[Depends(auth)])
@@ -110,6 +126,8 @@ class JobRequest(BaseModel):
     supports: bool | None = None
     walls: int | None = Field(default=None, ge=1, le=20)
     bed_type: str | None = None
+    plate: int = Field(default=1, ge=1, le=36)
+    arrange: bool = False
 
 
 @app.post("/api/jobs", dependencies=[Depends(auth)])
@@ -119,12 +137,14 @@ async def create_job(req: JobRequest):
     job = jobs.create(req.title, req.filaments)
     overrides = slicer.process_overrides(req.layer_height, req.infill, req.supports, req.walls, req.bed_type)
     jobs.start(job, req.provider, req.model_id, req.file_id, req.file_name, req.machine, req.process,
-               req.filaments, overrides)
+               req.filaments, overrides, plate=req.plate, arrange=req.arrange)
     return _view(job)
 
 
 def _view(job: jobs.Job):
-    return {"id": job.id, "state": job.state, "error": job.error, "title": job.title, "filaments": job.filaments, "filament_info": job.filament_info, "cached": job.cached}
+    return {"id": job.id, "state": job.state, "error": job.error, "title": job.title, "filaments": job.filaments, "filament_info": job.filament_info, "cached": job.cached,
+            "plate": job.plate, "prediction": job.summary.get("prediction", 0), "weight": job.summary.get("weight", 0),
+            "warnings": job.summary.get("warnings", [])}
 
 
 def _get(job_id: str) -> jobs.Job:
@@ -145,6 +165,17 @@ def job_result(job_id: str):
     if job.state != "done" or not job.result:
         raise HTTPException(409, "Job not finished")
     return FileResponse(job.result, filename=f"{job.title}.gcode.3mf")
+
+
+@app.get("/api/jobs/{job_id}/preview", dependencies=[Depends(auth)])
+def job_preview(job_id: str):
+    job = _get(job_id)
+    if job.state != "done" or not job.result:
+        raise HTTPException(409, "Job not finished")
+    png = threemf.plate_thumbnail(job.result, job.plate)
+    if png is None:
+        raise HTTPException(404, "No preview")
+    return Response(png, media_type="image/png")
 
 
 class UploadRequest(BaseModel):
@@ -248,26 +279,54 @@ def _unzip(body: bytes, member: str) -> tuple[str, bytes]:
         raise HTTPException(415, "The ZIP could not be opened") from e
 
 
-@app.post("/api/jobs/import", dependencies=[Depends(auth)])
-async def import_job(request: Request, filename: str, title: str = "", machine: str = config.DEFAULT_MACHINE,
-                     process: str = config.DEFAULT_PROCESS, filaments: str = config.DEFAULT_FILAMENT,
-                     layer_height: float | None = None, infill: int | None = None,
-                     supports: bool | None = None, walls: int | None = None, member: str = "", bed_type: str | None = None):
-    """Slice a file the user already has (e.g. downloaded from MakerWorld); the raw file is the request body."""
+async def _model_upload(request: Request, filename: str, member: str) -> tuple[str, bytes]:
     body = await request.body()
     if not body or len(body) > config.MAX_DOWNLOAD_BYTES:
         raise HTTPException(413, "Empty or oversized file")
     if filename.lower().endswith(".zip"):
-        filename, body = _unzip(body, member)
-    elif not filename.lower().endswith(jobs.MODEL_SUFFIXES):
+        return _unzip(body, member)
+    if not filename.lower().endswith(jobs.MODEL_SUFFIXES):
         raise HTTPException(415, "Only STL, 3MF, STEP or ZIP files can be sliced")
+    return filename, body
+
+
+def _png(data: bytes | None) -> str | None:
+    return base64.b64encode(data).decode() if data else None
+
+
+def _inspect(filename: str, body: bytes) -> dict:
+    with tempfile.TemporaryDirectory(dir=config.DATA_DIR) as tmp:
+        path = Path(tmp) / jobs._safe(filename)
+        path.write_bytes(body)
+        if path.suffix.lower() != ".3mf":
+            return {"plates": [], "printer_model": ""}
+        return {"plates": [p | {"thumbnail": _png(threemf.image(path, p["index"]))} for p in threemf.plates(path)],
+                "printer_model": threemf.printer_model(path)}
+
+
+@app.post("/api/models/inspect", dependencies=[Depends(auth)])
+async def inspect_model(request: Request, filename: str, member: str = ""):
+    """List the plates of an uploaded model before slicing it."""
+    filename, body = await _model_upload(request, filename, member)
+    return await asyncio.to_thread(_inspect, filename, body)
+
+
+@app.post("/api/jobs/import", dependencies=[Depends(auth)])
+async def import_job(request: Request, filename: str, title: str = "", machine: str = config.DEFAULT_MACHINE,
+                     process: str = config.DEFAULT_PROCESS, filaments: str = config.DEFAULT_FILAMENT,
+                     layer_height: float | None = None, infill: int | None = None,
+                     supports: bool | None = None, walls: int | None = None, member: str = "", bed_type: str | None = None,
+                     plate: int = Query(1, ge=1, le=36), arrange: bool = False):
+    """Slice a file the user already has (e.g. downloaded from MakerWorld); the raw file is the request body."""
+    filename, body = await _model_upload(request, filename, member)
     fl = [f for f in filaments.split(",") if f]
     job = jobs.create(title or Path(filename).stem, fl)
     job.dir.mkdir(parents=True, exist_ok=True)
     src = job.dir / jobs._safe(filename)
     src.write_bytes(body)
     overrides = slicer.process_overrides(layer_height, infill, supports, walls, bed_type)
-    jobs.start(job, None, "", "", filename, machine, process, fl, overrides, src=src)
+    jobs.start(job, None, "", "", filename, machine, process, fl, overrides,
+               src=src, plate=plate, arrange=arrange)
     return _view(job)
 
 
@@ -286,22 +345,36 @@ async def _fetch_printer_file(ip: str, code: str, path: str) -> Path:
 
 
 @app.post("/api/printer/file-info", dependencies=[Depends(auth)])
-async def printer_file_info(req: PrinterRef, path: str):
-    """Filaments a sliced file on the printer needs, so the app can map them to AMS slots for a reprint."""
+async def printer_file_info(req: PrinterRef, path: str, plate: int = 0):
+    """Filaments and estimates of a sliced file on the printer, so the app can preview and map a reprint."""
     tmp = await _fetch_printer_file(req.printer_ip, req.access_code, path)
     try:
-        return {"filament_info": jobs.filament_info(tmp), "md5": printer_ftp.md5(tmp)}
+        available = threemf.gcode_plates(tmp)
+        chosen = plate if plate in available else (available[0] if available else 1)
+        return {"filament_info": threemf.filament_info(tmp, chosen), "md5": printer_ftp.md5(tmp),
+                "plate": chosen, "plates": available, "preview": _png(threemf.plate_thumbnail(tmp, chosen)),
+                **threemf.summary(tmp, chosen)}
     finally:
-        tmp.unlink(missing_ok=True)
+        shutil.rmtree(tmp.parent, ignore_errors=True)
+
+
+@app.post("/api/printer/objects", dependencies=[Depends(auth)])
+async def printer_objects(req: PrinterRef, path: str, plate: int = 1):
+    """Objects in the file being printed, for skipping one mid-print."""
+    tmp = await _fetch_printer_file(req.printer_ip, req.access_code, path)
+    try:
+        return {"objects": await asyncio.to_thread(threemf.print_objects, tmp, plate)}
+    finally:
+        shutil.rmtree(tmp.parent, ignore_errors=True)
 
 
 @app.get("/api/printer/thumbnail", dependencies=[Depends(auth)])
-async def printer_thumbnail(ip: str, code: str, path: str):
+async def printer_thumbnail(ip: str, code: str, path: str, plate: int = 1):
     tmp = await _fetch_printer_file(ip, code, path)
     try:
-        png = threemf.plate_thumbnail(tmp)
+        png = threemf.plate_thumbnail(tmp, plate)
     finally:
-        tmp.unlink(missing_ok=True)
+        shutil.rmtree(tmp.parent, ignore_errors=True)
     if png is None:
         raise HTTPException(404, "No thumbnail")
     return Response(png, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
@@ -311,4 +384,4 @@ async def printer_thumbnail(ip: str, code: str, path: str):
 async def printer_download(ip: str, code: str, path: str):
     """Fetch a file (e.g. a timelapse MP4) from the printer so the phone can play it."""
     tmp = await _fetch_printer_file(ip, code, path)
-    return FileResponse(tmp, filename=tmp.name, background=BackgroundTask(tmp.unlink, missing_ok=True))
+    return FileResponse(tmp, filename=tmp.name, background=BackgroundTask(shutil.rmtree, tmp.parent, ignore_errors=True))

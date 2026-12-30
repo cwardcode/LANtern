@@ -43,6 +43,7 @@ public struct PrinterStatus: Equatable, Sendable {
     public var wifiSignal = ""
     public var ams: [AMSUnit] = []
     public var externalSpool: AMSTray?
+    public var skippedObjects: [Int] = []
     public var activeTray = 255        // 254 external, 255 none
     public var hms: [HMSEntry] = []
     public var stage = -1
@@ -117,6 +118,7 @@ public struct PrinterStatus: Equatable, Sendable {
         if let v = Self.int(p["big_fan1_speed"]) { auxFan = Self.fanPercent(v) }
         if let v = Self.int(p["big_fan2_speed"]) { chamberFan = Self.fanPercent(v) }
         if let v = p["subtask_name"] as? String { jobName = v }
+        if let v = p["s_obj"] as? [Any] { skippedObjects = v.compactMap(Self.int) }
         if let v = p["wifi_signal"] as? String { wifiSignal = v }
         if let v = Self.int(p["stg_cur"]) { stage = v }
         if let v = p["nozzle_diameter"] { nozzleDiameter = "\(v)" }

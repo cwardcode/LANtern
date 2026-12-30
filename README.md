@@ -23,10 +23,12 @@ iPhone app ──MQTT/TLS :8883──▶ printer          status, controls, AMS,
 | Files | History with thumbnails and one-tap **reprint**; browse the SD card (reprint any `.3mf`, play timelapse videos); **import** STL/3MF/STEP/ZIP files, from Files or the in-app model browser |
 | Models | Browse popular/newest and search all enabled sites at once, infinite scroll, NSFW toggle, **favourites** |
 | Printing | Pick file and material → optional layer height / infill / supports → slice on the proxy (results are **cached**) → per-filament AMS mapping (auto-suggested) → print options (bed leveling, flow, vibration, first-layer inspection, timelapse) → upload → start |
+| Preview and plates | Plate render, time, weight and slicer warnings before printing; plate picker for multi-plate projects; auto-arrange for projects laid out for another printer |
+| Skip objects | Stop printing one object on a multi-object plate (prints started from LANtern) |
 | Tools | Jog X/Y/Z, home, extrude/retract, calibration, G-code console (wrench icon on the Printer tab) |
 | Inventory | Track spools by weight, assign them to AMS slots; prints deduct estimated usage; warnings for shortfalls and low spools |
 | Alerts | Local notifications (finished/failed/paused, low AMS filament); plain-English **HMS** explanations; Live Activity + home-screen widget |
-| Push relay | The proxy can watch the printer 24/7 and push to your phone via ntfy, fire a Home Assistant webhook, and publish HA sensors over MQTT |
+| Push relay | The proxy can watch the printer 24/7 and push to your phone via ntfy (with a camera snapshot), keep the Live Activity current via APNs, fire a Home Assistant webhook, and publish HA sensors over MQTT |
 
 ## Step-by-step setup
 
@@ -71,8 +73,43 @@ HA_WEBHOOK_URL=http://homeassistant.local:8123/api/webhook/lantern
 HA_MQTT_HOST=homeassistant.local   # Mosquitto broker; also HA_MQTT_PORT/USER/PASSWORD
 ```
 - **Phone push**: install the free *ntfy* iOS app and subscribe to the same topic. You get print finished/failed/paused and HMS alerts with the app closed. Use a hard-to-guess topic or self-host ntfy.
+- **Camera snapshots**: notifications include a photo from the chamber camera. The photo is uploaded to your ntfy server (the public `ntfy.sh` if you use it, where anyone who knows the topic can see it). Set `NTFY_SNAPSHOT=false` to send text only.
 - **Home Assistant webhook**: create an automation with a *Webhook* trigger (ID `lantern`) to react to print events.
 - **Home Assistant MQTT**: with the MQTT integration enabled, LANtern publishes discovery messages, so printer sensors (state, progress, temperatures, ETA) appear automatically.
+
+#### Optional: Live Activity updates while the app is closed (APNs)
+Needs a paid Apple Developer account and the monitor settings above (`PRINTER_*`).
+1. [developer.apple.com](https://developer.apple.com/account/resources/authkeys/list) → **Keys** → **+**, enable *Apple Push Notifications service (APNs)*, and download the `.p8` file (only offered once). Note the Key ID and your Team ID.
+2. Add to `.env`:
+   ```
+   APNS_KEY_ID=ABC123DEFG
+   APNS_TEAM_ID=YOURTEAMID
+   APNS_SANDBOX=true          # true for apps installed from Xcode, false for TestFlight/App Store
+   # APNS_BUNDLE_ID=com.cwardcode.lantern
+   ```
+3. Start the proxy, then copy the key into its data volume and restart:
+   ```
+   docker compose up -d
+   docker compose cp AuthKey_ABC123DEFG.p8 lantern-proxy:/data/apns.p8
+   docker compose restart lantern-proxy
+   ```
+4. Open LANtern once while the proxy is reachable so it can register its push tokens.
+
+Updates are sent at most every 30 seconds, plus on state changes. Starting an activity remotely needs iOS 17.2 or later.
+
+#### Optional: use LANtern away from home (Tailscale)
+The app talks to the printer and proxy by their LAN addresses, so a VPN into your network is enough; no app
+settings change and nothing is exposed to the internet.
+1. On the server, [install Tailscale](https://tailscale.com/download/linux), enable IP forwarding as described in the
+   [subnet router guide](https://tailscale.com/kb/1019/subnets), then advertise the subnets that hold the server and printer, for example:
+   ```
+   sudo tailscale up --advertise-routes=192.168.1.0/24
+   ```
+2. In the Tailscale admin console, approve the routes under the server's **Edit route settings**.
+3. Install the Tailscale iPhone app, sign in to the same account, and connect when away.
+
+Printer discovery only works at home, so enter the IP address. If the network you're visiting uses the same
+subnet as yours, its local addresses can take priority.
 
 ### 2. Build and install the iPhone app
 
@@ -140,7 +177,7 @@ Signing problems:
 
 On first launch, allow **Local Network** access and notifications.
 
-**Live Activity / widget**: the project includes a `LANternWidgets` extension (lock-screen Live Activity and a home-screen widget). The Live Activity updates while the app is running (background updates would need APNs). The home-screen widget shares data through the App Group `group.com.cwardcode.lantern`, which may require a paid developer account; with a free Apple ID remove the two `entitlements` blocks from `project.yml` (the widget then shows "Open LANtern").
+**Live Activity / widget**: the project includes a `LANternWidgets` extension (lock-screen Live Activity and a home-screen widget). The app updates the Live Activity while it runs; with [APNs](#optional-live-activity-updates-while-the-app-is-closed-apns) configured the proxy continues when it is closed. The home-screen widget shares data through the App Group `group.com.cwardcode.lantern`, which may require a paid developer account; with a free Apple ID (which also has no push notifications) remove the two `entitlements` blocks from `project.yml` (the widget then shows "Open LANtern").
 
 ### 3. Configure the app
 Settings tab:
@@ -152,6 +189,10 @@ Settings tab:
 ### 4. Print a model
 Models → pick a model → **Download from website** → tap the site's download button → choose material and
 build plate → **Slice** → check the filament assignments → **Start print**. Models that are already sliced `.gcode.3mf` skip slicing.
+Before slicing, multi-plate projects show a plate picker, and **Auto-arrange** is on by default for projects laid
+out for a printer other than an X1. After slicing, check the preview, estimated time and weight, and any warnings.
+To drop a failing object mid-print, use **Printer → Skip objects**. It can't be undone, and only works for prints
+started from LANtern with more than one object.
 The app reports **Print request sent**, not confirmation: check the printer's screen or status
 to verify it actually started. History and estimated inventory deductions occur when the request
 is sent, even if the printer subsequently rejects it.
@@ -191,10 +232,11 @@ The SwiftUI app target only builds on macOS/Xcode. Layout: `proxy/app` (FastAPI,
 - Marketplace changes are based on community clients for [Printables](https://github.com/Danial-Changez/Nexus/blob/5a0b836b365077747c53a050dd334d07d1c240d6/server/models/printables.ts), [Printables downloads](https://github.com/GLechevalier/OpenGalatea/blob/76efbd933996f5bf33ab5321891804339fcae707/src/tools/printables_mcp.py), [Thingiverse](https://github.com/hanwol525/3d-scraper/blob/e613a26a7ccb417be54cce28634667d66da8f42b/providers/thingiverse.py), [MyMiniFactory](https://github.com/codeofaxel/Kiln/blob/d93f53c70d6149989f7c1f44a2df31d383c31cf0/kiln/src/kiln/marketplaces/myminifactory.py) and [Cults3D](https://github.com/Danial-Changez/Nexus/blob/5a0b836b365077747c53a050dd334d07d1c240d6/server/models/cults3d.ts). APIs, sort options and authorization can change.
 - Adult filtering depends on each site's response and is **not a parental-control guarantee**. Printables and Cults3D results with unknown safety are excluded by default; Thingiverse and MyMiniFactory may omit safety information. Search with adult content enabled can still be limited by provider policies.
 - The UI disables control/mapping for nonstandard AMS units such as AMS-HT until their commands are verified. Calibration and AMS settings remain community-derived and unverified on this firmware; use caution.
-- Not implemented from Bambu Handy: skipping objects mid-print, AMS drying, flow (K) profiles, firmware updates, and anything that needs Bambu's cloud (MakerWorld account, remote access away from home).
+- Not implemented from Bambu Handy: AMS drying, flow (K) profiles, firmware updates, and anything that needs Bambu's cloud (such as your MakerWorld account). Remote access needs your own VPN.
 - MakerWorld search uses the website's unofficial search service and may break. Thangs answers servers with a Cloudflare bot challenge, so it is browser-only, as are Nexprint, MakerOnline and Creality Cloud.
 - Slicing uses one material for the whole model; true multi-colour from a single-colour model isn't supported (multi-colour 3MFs and pre-sliced files work, and you can map each filament to a slot).
-- Push while the app is closed requires the proxy monitor and ntfy; Live Activities update only while the app runs.
+- Push while the app is closed requires the proxy monitor and ntfy; Live Activity push additionally needs your APNs key and has not been verified against Apple's servers.
+- Skipping objects is built on the community-documented `skip_objects` command; object listing is verified, the command itself has **not** been tried on the printer.
 - Inventory deduction uses the slicer's estimate when a request is sent and does not detect rejected or failed prints.
 
 ### Hardware acceptance checklist
@@ -204,3 +246,5 @@ temperature and AMS status against the printer screen. List the SD card and star
 small test print with a known standard AMS slot; verify upload and actual print start at the printer.
 Test pause/resume and reprint only after the first print works. Do not rely on manual movement,
 calibration, AMS settings, inventory deductions or unattended printing until independently verified.
+To check **Skip objects**, print two small objects on one plate and skip one after the first few layers;
+confirm that the other keeps printing.

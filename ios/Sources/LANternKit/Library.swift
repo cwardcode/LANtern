@@ -9,11 +9,12 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
     public var md5: String
     public var thumbnail: String?
     public var filaments: [FilamentUse]
+    public var plate: Int?             // nil means plate 1
 
     public init(date: Date = Date(), title: String, source: String, sdPath: String, md5: String,
-                thumbnail: String? = nil, filaments: [FilamentUse] = []) {
+                thumbnail: String? = nil, filaments: [FilamentUse] = [], plate: Int? = nil) {
         self.date = date; self.title = title; self.source = source; self.sdPath = sdPath
-        self.md5 = md5; self.thumbnail = thumbnail; self.filaments = filaments
+        self.md5 = md5; self.thumbnail = thumbnail; self.filaments = filaments; self.plate = plate
     }
 }
 
@@ -33,7 +34,7 @@ public struct Library: Codable, Equatable, Sendable {
     }
 
     public mutating func record(_ r: PrintRecord) {
-        history.removeAll { $0.sdPath == r.sdPath && $0.md5 == r.md5 }   // reprints bubble to the top
+        history.removeAll { $0.sdPath == r.sdPath && $0.md5 == r.md5 && ($0.plate ?? 1) == (r.plate ?? 1) }   // reprints bubble to the top
         history.insert(r, at: 0)
         if history.count > Self.historyLimit { history.removeLast(history.count - Self.historyLimit) }
     }

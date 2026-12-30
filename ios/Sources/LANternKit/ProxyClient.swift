@@ -38,7 +38,37 @@ public struct SliceJob: Codable, Sendable {
     public let filaments: [String]
     public let filamentInfo: [FilamentUse]
     public let cached: Bool?
-    enum CodingKeys: String, CodingKey { case id, state, error, title, filaments, filamentInfo = "filament_info", cached }
+    public let plate: Int?
+    public let prediction: Int?        // estimated print time in seconds
+    public let weight: Double?         // grams
+    public let warnings: [String]?
+    enum CodingKeys: String, CodingKey {
+        case id, state, error, title, filaments, filamentInfo = "filament_info", cached, plate, prediction, weight, warnings
+    }
+}
+
+/// Plates of a model, read before slicing it.
+public struct ModelInspection: Codable, Sendable {
+    public struct Plate: Codable, Identifiable, Hashable, Sendable {
+        public var id: Int { index }
+        public let index: Int
+        public let name: String
+        public let objects: [String]
+        public let thumbnail: Data?
+    }
+    public let plates: [Plate]
+    public let printerModel: String
+    enum CodingKeys: String, CodingKey { case plates, printerModel = "printer_model" }
+
+    /// True when the project was laid out for a different printer bed, so auto-arrange is worth defaulting to.
+    public var needsArrange: Bool { !printerModel.isEmpty && !printerModel.contains("X1") }
+}
+
+/// An object on the plate being printed. The footprint is in fractions of the bed, from the back left corner.
+public struct PrintObject: Codable, Identifiable, Hashable, Sendable {
+    public let id: Int
+    public let name: String
+    public let x, y, w, h: Double?
 }
 
 public struct UploadResult: Codable, Sendable {
@@ -185,7 +215,8 @@ public struct ProxyClient: Sendable {
     /// Slice a file from the phone (e.g. one downloaded from MakerWorld).
     /// A ZIP with several models throws `ProxyError.chooseFile`; call again with `member`.
     public func importFile(name: String, data: Data, filaments: [String], options: SliceOptions = .init(),
-                           title: String = "", member: String = "") async throws -> SliceJob {
+                           title: String = "", member: String = "", plate: Int = 1,
+                           arrange: Bool = false) async throws -> SliceJob {
         var q: [URLQueryItem] = [.init(name: "filename", value: name), .init(name: "filaments", value: filaments.joined(separator: ","))]
         if let v = options.layerHeight { q.append(.init(name: "layer_height", value: String(v))) }
         if let v = options.infill { q.append(.init(name: "infill", value: String(v))) }
@@ -194,15 +225,28 @@ public struct ProxyClient: Sendable {
         if let v = options.bedType { q.append(.init(name: "bed_type", value: v)) }
         if !title.isEmpty { q.append(.init(name: "title", value: title)) }
         if !member.isEmpty { q.append(.init(name: "member", value: member)) }
-        let d: Data
+        if plate != 1 { q.append(.init(name: "plate", value: String(plate))) }
+        if arrange { q.append(.init(name: "arrange", value: "true")) }
+        return try JSONDecoder().decode(SliceJob.self, from: try await upload("api/jobs/import", query: q, data: data))
+    }
+
+    public func inspect(name: String, data: Data, member: String = "") async throws -> ModelInspection {
+        var q: [URLQueryItem] = [.init(name: "filename", value: name)]
+        if !member.isEmpty { q.append(.init(name: "member", value: member)) }
+        return try JSONDecoder().decode(ModelInspection.self, from: try await upload("api/models/inspect", query: q, data: data))
+    }
+
+    private func upload(_ path: String, query: [URLQueryItem], data: Data) async throws -> Data {
         do {
-            d = try await request("api/jobs/import", query: q, method: "POST", rawBody: data)
+            return try await request(path, query: query, method: "POST", rawBody: data)
         } catch let ProxyError.http(409, body) {
             guard let names = Self.zipChoices(body) else { throw ProxyError.http(409, body) }
             throw ProxyError.chooseFile(names)
         }
-        return try JSONDecoder().decode(SliceJob.self, from: d)
     }
+
+    /// Render of a sliced job's plate, as PNG.
+    public func jobPreview(_ id: String) async throws -> Data { try await request("api/jobs/\(id)/preview") }
 
     static func zipChoices(_ body: String) -> [String]? {
         struct Reply: Decodable { struct Detail: Decodable { let choose: [String] }; let detail: Detail }
@@ -212,14 +256,43 @@ public struct ProxyClient: Sendable {
     public struct PrinterFileInfo: Codable, Sendable {
         public let filamentInfo: [FilamentUse]
         public let md5: String
-        enum CodingKeys: String, CodingKey { case filamentInfo = "filament_info", md5 }
+        public let plate: Int?
+        public let plates: [Int]?
+        public let preview: Data?
+        public let prediction: Int?
+        public let weight: Double?
+        public let warnings: [String]?
+        enum CodingKeys: String, CodingKey {
+            case filamentInfo = "filament_info", md5, plate, plates, preview, prediction, weight, warnings
+        }
     }
 
     /// Filaments and checksum of a sliced file on the printer, for reprints.
-    public func printerFileInfo(printerIP: String, accessCode: String, path: String) async throws -> PrinterFileInfo {
-        let d = try await request("api/printer/file-info", query: [.init(name: "path", value: path)], method: "POST",
+    public func printerFileInfo(printerIP: String, accessCode: String, path: String,
+                                plate: Int? = nil) async throws -> PrinterFileInfo {
+        var q: [URLQueryItem] = [.init(name: "path", value: path)]
+        if let plate { q.append(.init(name: "plate", value: String(plate))) }
+        let d = try await request("api/printer/file-info", query: q, method: "POST",
                                   body: PrinterBody(printer_ip: printerIP, access_code: accessCode))
         return try JSONDecoder().decode(PrinterFileInfo.self, from: d)
+    }
+
+    /// Objects on the plate of a sliced file, for skipping one mid-print.
+    public func printObjects(printerIP: String, accessCode: String, path: String, plate: Int) async throws -> [PrintObject] {
+        struct Reply: Decodable { let objects: [PrintObject] }
+        let d = try await request("api/printer/objects",
+                                  query: [.init(name: "path", value: path), .init(name: "plate", value: String(plate))],
+                                  method: "POST", body: PrinterBody(printer_ip: printerIP, access_code: accessCode))
+        return try JSONDecoder().decode(Reply.self, from: d).objects
+    }
+
+    /// Give the proxy a Live Activity push token ("start" or "update").
+    /// Returns false when the proxy has no APNs key, so it can't send updates yet.
+    @discardableResult
+    public func registerPush(kind: String, token: String) async throws -> Bool {
+        struct Reply: Decodable { let enabled: Bool }
+        let d = try await request("api/push/register", method: "POST", body: ["kind": kind, "token": token])
+        return try JSONDecoder().decode(Reply.self, from: d).enabled
     }
 
     func printerFileURL(_ endpoint: String, printerIP: String, accessCode: String, path: String) -> URL? {

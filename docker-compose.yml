@@ -18,6 +18,11 @@ services:
       HA_MQTT_PORT: ${HA_MQTT_PORT:-}
       HA_MQTT_USER: ${HA_MQTT_USER:-}
       HA_MQTT_PASSWORD: ${HA_MQTT_PASSWORD:-}
+      NTFY_SNAPSHOT: ${NTFY_SNAPSHOT:-true}
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_BUNDLE_ID: ${APNS_BUNDLE_ID:-}
+      APNS_SANDBOX: ${APNS_SANDBOX:-true}
     volumes:
       - lantern-data:/data
 volumes:

@@ -6,6 +6,7 @@ struct DashboardView: View {
     @State private var confirmStop = false
     @State private var tempEdit: TempTarget?
     @State private var showTools = false
+    @State private var skipping = false
 
     enum TempTarget: String, Identifiable {
         case nozzle, bed
@@ -37,6 +38,7 @@ struct DashboardView: View {
                 ToolbarItem(placement: .topBarTrailing) { StatusPill(text: stateLabel, color: stateColor) }
             }
             .sheet(isPresented: $showTools) { ToolsView() }
+            .sheet(isPresented: $skipping) { SkipObjectsSheet() }
             .task { if !store.connected { store.connect() } }
             .confirmationDialog("Stop this print?", isPresented: $confirmStop, titleVisibility: .visible) {
                 Button("Stop print", role: .destructive) { store.send(PrinterCommand.stop()) }
@@ -103,6 +105,10 @@ struct DashboardView: View {
                     }
                     actionButton("Stop", "stop.fill", .red) { confirmStop = true }
                 }
+                Button { skipping = true } label: {
+                    Label("Skip objects", systemImage: "square.slash").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
             }
         }
     }

@@ -4,7 +4,7 @@ from unittest.mock import Mock, call
 
 import pytest
 
-from app import config, jobs, printer_ftp
+from app import config, jobs, printer_ftp, threemf
 
 
 def test_filament_info(tmp_path):
@@ -15,7 +15,7 @@ def test_filament_info(tmp_path):
             '<config><plate><filament id="1" type="PLA" color="#FF0000" used_g="3.5"/>'
             '<filament id="2" type="PETG" color="#00FF00" used_g="1.0"/></plate></config>',
         )
-    info = jobs.filament_info(p)
+    info = threemf.filament_info(p)
     assert [f["type"] for f in info] == ["PLA", "PETG"] and info[0]["color"] == "FF0000"
 
 

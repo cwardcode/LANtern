@@ -11,7 +11,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 
-from . import config, slicer
+from . import config, slicer, threemf
 from .providers import all_providers
 
 
@@ -23,7 +23,8 @@ class Job:
     title: str = "model"
     filaments: list[str] = field(default_factory=list)
     result: Path | None = None
-    plate_count: int = 1
+    plate: int = 1
+    summary: dict = field(default_factory=dict)
     filament_info: list[dict] = field(default_factory=list)
     cached: bool = False
 
@@ -35,7 +36,7 @@ class Job:
 JOBS: dict[str, Job] = {}
 
 
-SLICE_VERSION = 2  # bump when slicing changes, so older cached results are not reused
+SLICE_VERSION = 3  # bump when slicing changes, so older cached results are not reused
 
 MODEL_SUFFIXES = (".stl", ".3mf", ".step", ".stp")
 
@@ -70,28 +71,6 @@ async def _download(url: str, dest: Path, headers: dict | None = None):
                     f.write(chunk)
 
 
-def filament_info(path: Path) -> list[dict]:
-    """Read per-filament type/color/weight from a sliced 3MF's slice_info.config."""
-    try:
-        with zipfile.ZipFile(path) as z:
-            xml = z.read("Metadata/slice_info.config").decode(errors="replace")
-    except (KeyError, zipfile.BadZipFile):
-        return []
-    out = []
-    for m in re.finditer(r"<filament\b([^>]*)/?>", xml):
-        attrs = dict(re.findall(r'(\w+)="([^"]*)"', m.group(1)))
-        try:
-            out.append({
-                "id": int(attrs.get("id", len(out) + 1)),
-                "type": attrs.get("type", ""),
-                "color": attrs.get("color", "#888888").lstrip("#")[:6],
-                "used_g": float(attrs.get("used_g", 0) or 0),
-            })
-        except ValueError:
-            continue
-    return out
-
-
 def _is_sliced(path: Path) -> bool:
     if not zipfile.is_zipfile(path):
         return False
@@ -99,18 +78,19 @@ def _is_sliced(path: Path) -> bool:
         return any(n.endswith(".gcode") for n in z.namelist())
 
 
-def cache_key(src: Path, machine: str, process: str, filaments: list[str], overrides: dict) -> str:
+def cache_key(src: Path, machine: str, process: str, filaments: list[str], overrides: dict,
+              plate: int = 1, arrange: bool = False) -> str:
     h = hashlib.sha256()
     with src.open("rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
-    h.update(json.dumps([SLICE_VERSION, machine, process, filaments, overrides], sort_keys=True).encode())
+    h.update(json.dumps([SLICE_VERSION, machine, process, filaments, overrides, plate, arrange], sort_keys=True).encode())
     return h.hexdigest()
 
 
 async def run(job: Job, provider: str | None, model_id: str, file_id: str, file_name: str,
               machine: str, process: str, filaments: list[str], overrides: dict | None = None,
-              src: Path | None = None):
+              src: Path | None = None, plate: int = 1, arrange: bool = False):
     """Fetch the model (unless `src` is already on disk), slice it, and record the result."""
     overrides = overrides or {}
     try:
@@ -135,17 +115,21 @@ async def run(job: Job, provider: str | None, model_id: str, file_id: str, file_
             job.result = job.dir / "result.gcode.3mf"
             shutil.copy(src, job.result)
         else:
-            cached = config.DATA_DIR / "cache" / f"{cache_key(src, machine, process, filaments, overrides)}.gcode.3mf"
+            cached = config.DATA_DIR / "cache" / f"{cache_key(src, machine, process, filaments, overrides, plate, arrange)}.gcode.3mf"
             job.result = job.dir / "result.gcode.3mf"
             if cached.exists():
                 shutil.copy(cached, job.result)
                 job.cached = True
             else:
                 job.state = "slicing"
-                job.result = await slicer.slice_model(src, job.dir, machine, process, filaments, overrides)
+                job.result = await slicer.slice_model(src, job.dir, machine, process, filaments, overrides,
+                                                      plate, arrange)
                 cached.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(job.result, cached)
-        job.filament_info = filament_info(job.result)
+        sliced = threemf.gcode_plates(job.result)
+        job.plate = plate if plate in sliced or not sliced else sliced[0]
+        job.filament_info = threemf.filament_info(job.result, job.plate)
+        job.summary = threemf.summary(job.result, job.plate)
         job.state = "done"
     except httpx.HTTPError:
         job.state = "failed"
