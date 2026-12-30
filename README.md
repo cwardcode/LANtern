@@ -112,10 +112,9 @@ The app reports **Print request sent**, not confirmation: check the printer's sc
 to verify it actually started. History and estimated inventory deductions occur when the request
 is sent, even if the printer subsequently rejects it.
 
-**Direct slicing often fails**, because sites require the download to come from you (December 2026:
-Printables asks for a human check, MyMiniFactory for a signed-in account, Cults3D has no download API).
-Instead tap **Download from website** on the model, sign in or pass the check yourself, and tap the
-site's download button. LANtern opens the Import screen with the file: choose the material and **Slice**.
+**Why the website?** Sites require the download to come from you (December 2026: Printables asks for a human
+check, MyMiniFactory for a signed-in account, Thingiverse blocks servers, Cults3D has no download API), so
+sign in or pass the check yourself on their page. Once the file arrives, LANtern shows the print screen.
 If a ZIP holds several models you're asked which one. The globe button on the Models tab browses
 Printables, MakerWorld, Thingiverse, MyMiniFactory, Cults3D and Thangs the same way. Adult content
 there follows your account settings on each site. Some sign-in providers (notably Google) refuse
