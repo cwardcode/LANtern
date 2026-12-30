@@ -52,7 +52,7 @@ curl http://localhost:8787/health
 | `MYMINIFACTORY_KEY` | Enables MyMiniFactory ([API key](https://www.myminifactory.com/settings/developer)) |
 | `CULTS3D_USER`, `CULTS3D_KEY` | Enables experimental Cults3D search (your username and an [API key](https://cults3d.com/en/api/keys)); download on Cults3D and import the file |
 
-Printables needs no key. `/health` lists the enabled providers. The first build downloads OrcaSlicer
+Printables and MakerWorld need no key. `/health` lists the enabled providers. The first build downloads OrcaSlicer
 and takes several minutes. Do not expose port 8787 to the internet; the camera URL carries the access code.
 On first contact the proxy pins the printer's TLS certificate in the `lantern-data` volume
 (`printer_pins.json`); delete the entry if you reset the printer.
@@ -116,7 +116,8 @@ is sent, even if the printer subsequently rejects it.
 check, MyMiniFactory for a signed-in account, Thingiverse blocks servers, Cults3D has no download API), so
 sign in or pass the check yourself on their page. Once the file arrives, LANtern shows the print screen.
 If a ZIP holds several models you're asked which one. The globe button on the Models tab browses
-Printables, MakerWorld, Thingiverse, MyMiniFactory, Cults3D and Thangs the same way. Adult content
+Printables, MakerWorld, Thingiverse, MyMiniFactory, Cults3D, Thangs, Nexprint, MakerOnline and Creality
+Cloud the same way. Adult content
 there follows your account settings on each site. Some sign-in providers (notably Google) refuse
 embedded browsers; use the site's email login, or download in Safari and use **Files → Import**.
 To reprint: **Files → History** (or the SD card tab → tap a `.3mf`), assign filaments, **Reprint**.
@@ -132,7 +133,7 @@ The SwiftUI app target only builds on macOS/Xcode. Layout: `proxy/app` (FastAPI,
 
 ## Troubleshooting
 - **Offline / refused**: re-check the access code; confirm LAN-only mode and that the phone is on the same network. Accept the Local Network prompt (Settings → LANtern).
-- **No models**: open `http://server:8787/health`; with no tokens only Printables is enabled.
+- **No models**: open `http://server:8787/health`; with no tokens only Printables and MakerWorld are enabled.
 - **Marketplace unavailable**: a provider failure is shown in Models and logged by the proxy; `/health` only reports configured providers, not API connectivity.
 - **Thingiverse unavailable**: `api.thingiverse.com` can answer servers with a Cloudflare bot challenge (HTTP 403, seen December 2026) even with a valid token. The proxy log says so; it does not try to get around the block. Remove `THINGIVERSE_TOKEN` to hide the provider.
 - **Camera blank**: the app shows the proxy's error; the proxy needs to reach the printer on port 322, and the printer's "LAN mode liveview" must be on.
@@ -147,7 +148,7 @@ The SwiftUI app target only builds on macOS/Xcode. Layout: `proxy/app` (FastAPI,
 - Adult filtering depends on each site's response and is **not a parental-control guarantee**. Printables and Cults3D results with unknown safety are excluded by default; Thingiverse and MyMiniFactory may omit safety information. Search with adult content enabled can still be limited by provider policies.
 - The UI disables control/mapping for nonstandard AMS units such as AMS-HT until their commands are verified. Calibration and AMS settings remain community-derived and unverified on this firmware; use caution.
 - Not implemented from Bambu Handy: skipping objects mid-print, AMS drying, flow (K) profiles, firmware updates, and anything that needs Bambu's cloud (MakerWorld account, remote access away from home).
-- Thangs and MakerWorld have no usable public API; use the in-app browser or file import.
+- MakerWorld search uses the website's unofficial search service and may break. Thangs answers servers with a Cloudflare bot challenge, so it is browser-only, as are Nexprint, MakerOnline and Creality Cloud.
 - Slicing uses one material for the whole model; true multi-colour from a single-colour model isn't supported (multi-colour 3MFs and pre-sliced files work, and you can map each filament to a slot).
 - Push while the app is closed requires the proxy monitor and ntfy; Live Activities update only while the app runs.
 - Inventory deduction uses the slicer's estimate when a request is sent and does not detect rejected or failed prints.

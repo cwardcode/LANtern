@@ -1,14 +1,17 @@
+import asyncio
 import json
 import os
 import subprocess
 import sys
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from app import config, profiles
 from app.main import app
 from app.providers.base import ModelSummary
+from app.providers.makerworld import MakerWorldProvider
 
 client = TestClient(app)
 
@@ -178,3 +181,22 @@ def test_cults3d_enabled_only_with_credentials(monkeypatch):
     monkeypatch.setattr(config, "CULTS_USER", "u")
     monkeypatch.setattr(config, "CULTS_KEY", "k")
     assert Cults3DProvider().enabled
+
+
+def test_makerworld_search_maps_results_and_filters_nsfw(monkeypatch):
+    seen = []
+
+    def handler(request):
+        seen.append(dict(request.url.params))
+        hit = {"id": 7, "title": "原名", "titleTranslated": "Clip", "slug": "clip", "cover": "https://x/c.jpg",
+               "likeCount": 3, "nsfw": False, "designCreator": {"name": "a"}}
+        return httpx.Response(200, json={"hits": [hit, {"id": 8, "title": "b", "nsfw": True}]})
+
+    client_class = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client_class(transport=httpx.MockTransport(handler), **kw))
+    search = MakerWorldProvider().search
+    items = asyncio.run(search("clip", page=2, sort="popular"))
+    assert [(m.id, m.title, m.url) for m in items] == [("7", "Clip", "https://makerworld.com/en/models/7-clip")]
+    assert seen[0] == {"keyword": "clip", "limit": "20", "offset": "20", "orderBy": "likeCount"}
+    assert len(asyncio.run(search("", sort="newest", nsfw=True))) == 2
+    assert seen[1]["orderBy"] == "newUploads"

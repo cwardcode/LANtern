@@ -11,6 +11,8 @@ struct BrowserSite: Identifiable {
         ("Printables", "https://www.printables.com"), ("MakerWorld", "https://makerworld.com"),
         ("Thingiverse", "https://www.thingiverse.com"), ("MyMiniFactory", "https://www.myminifactory.com"),
         ("Cults3D", "https://cults3d.com"), ("Thangs", "https://thangs.com"),
+        ("Nexprint", "https://www.nexprint.com"), ("MakerOnline", "https://www.makeronline.com"),
+        ("Creality Cloud", "https://www.crealitycloud.com"),
     ].map { BrowserSite(name: $0.0, url: URL(string: $0.1)!) }
 }
 
