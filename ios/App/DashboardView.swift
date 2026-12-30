@@ -74,10 +74,6 @@ struct DashboardView: View {
     func fanSlider(_ name: String, _ fan: Int, _ value: Int) -> some View {
         VStack(alignment: .leading) {
             Text("\(name): \(value)%")
-            Slider(value: Binding(get: { Double(value) }, set: { _ in }), in: 0...100, step: 10) { editing in
-                if !editing { return }
-            }
-            .gesture(DragGesture(minimumDistance: 0).onEnded { _ in })
             HStack { ForEach([0, 50, 100], id: \.self) { p in Button("\(p)%") { store.send(PrinterCommand.fan(fan, percent: p)) } } }
                 .buttonStyle(.bordered)
         }
