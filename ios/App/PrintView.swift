@@ -168,7 +168,8 @@ struct PrintView: View {
             phase = .working("Starting…")
             let opts = ProxyClient.SliceOptions(layerHeight: layerHeight > 0 ? layerHeight : nil,
                                                 infill: infill > 0 ? Int(infill) : nil,
-                                                supports: supportsOn ? supports : nil)
+                                                supports: supportsOn ? supports : nil,
+                                                bedType: SliceOptionsEditor.selectedPlate)
             var j = try await proxy.createJob(model: model, file: file, filaments: [Self.profile(for: material)],
                                               options: opts)
             while !["done", "failed"].contains(j.state) {
@@ -221,8 +222,19 @@ struct SliceOptionsEditor: View {
     @Binding var infill: Double
     @Binding var supportsOn: Bool
     @Binding var supports: Bool
+    @AppStorage(SliceOptionsEditor.plateKey) private var plate = SliceOptionsEditor.defaultPlate
+
+    static let plateKey = "buildPlate"
+    static let defaultPlate = "Textured PEI Plate"
+    static var selectedPlate: String { UserDefaults.standard.string(forKey: plateKey) ?? defaultPlate }
 
     var body: some View {
+        Picker("Build plate", selection: $plate) {
+            Text("Textured PEI").tag("Textured PEI Plate")
+            Text("Cool plate").tag("Cool Plate")
+            Text("High temp / smooth PEI").tag("High Temp Plate")
+            Text("Engineering").tag("Engineering Plate")
+        }
         DisclosureGroup("Slicing options") {
             VStack(alignment: .leading, spacing: 10) {
                 Picker("Layer height", selection: $layerHeight) {

@@ -154,8 +154,11 @@ public struct ProxyClient: Sendable {
         public var infill: Int?
         public var supports: Bool?
         public var walls: Int?
-        public init(layerHeight: Double? = nil, infill: Int? = nil, supports: Bool? = nil, walls: Int? = nil) {
+        public var bedType: String?
+        public init(layerHeight: Double? = nil, infill: Int? = nil, supports: Bool? = nil, walls: Int? = nil,
+                    bedType: String? = nil) {
             self.layerHeight = layerHeight; self.infill = infill; self.supports = supports; self.walls = walls
+            self.bedType = bedType
         }
     }
 
@@ -166,6 +169,7 @@ public struct ProxyClient: Sendable {
         let infill: Int?
         let supports: Bool?
         let walls: Int?
+        let bed_type: String?
     }
 
     public func createJob(model: ModelSummary, file: ModelFile, filaments: [String],
@@ -173,7 +177,8 @@ public struct ProxyClient: Sendable {
         let body = JobBody(provider: model.provider, model_id: model.id, file_id: file.id,
                            file_name: file.name, title: model.title, filaments: filaments,
                            layer_height: options.layerHeight, infill: options.infill,
-                           supports: options.supports, walls: options.walls)
+                           supports: options.supports, walls: options.walls,
+                           bed_type: options.bedType)
         return try JSONDecoder().decode(SliceJob.self, from: try await request("api/jobs", method: "POST", body: body))
     }
 
@@ -186,6 +191,7 @@ public struct ProxyClient: Sendable {
         if let v = options.infill { q.append(.init(name: "infill", value: String(v))) }
         if let v = options.supports { q.append(.init(name: "supports", value: v ? "true" : "false")) }
         if let v = options.walls { q.append(.init(name: "walls", value: String(v))) }
+        if let v = options.bedType { q.append(.init(name: "bed_type", value: v)) }
         if !title.isEmpty { q.append(.init(name: "title", value: title)) }
         if !member.isEmpty { q.append(.init(name: "member", value: member)) }
         let d: Data

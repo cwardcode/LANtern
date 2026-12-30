@@ -109,6 +109,7 @@ class JobRequest(BaseModel):
     infill: int | None = Field(default=None, ge=0, le=100)
     supports: bool | None = None
     walls: int | None = Field(default=None, ge=1, le=20)
+    bed_type: str | None = None
 
 
 @app.post("/api/jobs", dependencies=[Depends(auth)])
@@ -116,7 +117,7 @@ async def create_job(req: JobRequest):
     if req.provider not in all_providers():
         raise HTTPException(404, "Unknown provider")
     job = jobs.create(req.title, req.filaments)
-    overrides = slicer.process_overrides(req.layer_height, req.infill, req.supports, req.walls)
+    overrides = slicer.process_overrides(req.layer_height, req.infill, req.supports, req.walls, req.bed_type)
     jobs.start(job, req.provider, req.model_id, req.file_id, req.file_name, req.machine, req.process,
                req.filaments, overrides)
     return _view(job)
@@ -251,7 +252,7 @@ def _unzip(body: bytes, member: str) -> tuple[str, bytes]:
 async def import_job(request: Request, filename: str, title: str = "", machine: str = config.DEFAULT_MACHINE,
                      process: str = config.DEFAULT_PROCESS, filaments: str = config.DEFAULT_FILAMENT,
                      layer_height: float | None = None, infill: int | None = None,
-                     supports: bool | None = None, walls: int | None = None, member: str = ""):
+                     supports: bool | None = None, walls: int | None = None, member: str = "", bed_type: str | None = None):
     """Slice a file the user already has (e.g. downloaded from MakerWorld); the raw file is the request body."""
     body = await request.body()
     if not body or len(body) > config.MAX_DOWNLOAD_BYTES:
@@ -265,7 +266,7 @@ async def import_job(request: Request, filename: str, title: str = "", machine: 
     job.dir.mkdir(parents=True, exist_ok=True)
     src = job.dir / jobs._safe(filename)
     src.write_bytes(body)
-    overrides = slicer.process_overrides(layer_height, infill, supports, walls)
+    overrides = slicer.process_overrides(layer_height, infill, supports, walls, bed_type)
     jobs.start(job, None, "", "", filename, machine, process, fl, overrides, src=src)
     return _view(job)
 

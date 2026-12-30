@@ -71,6 +71,11 @@ def test_profile_inheritance(tmp_path, monkeypatch):
     assert profiles.resolve("process", "child") == {"name": "child", "layer_height": "0.2", "wall": "3"}
     with pytest.raises(KeyError):
         profiles.resolve("process", "nope")
+    (base / "start.json").write_text(json.dumps({"name": "start", "instantiation": "false", "start_gcode": "M620"}))
+    (base / "printer.json").write_text(json.dumps({"name": "printer", "inherits": "child", "include": ["start"]}))
+    profiles._index.cache_clear()
+    assert profiles.resolve("process", "printer") == {
+        "name": "printer", "layer_height": "0.2", "wall": "3", "start_gcode": "M620"}
     profiles._index.cache_clear()
 
 

@@ -22,6 +22,7 @@ HA_MQTT_PASSWORD = os.getenv("HA_MQTT_PASSWORD", "")
 SLICE_TIMEOUT = int(os.getenv("SLICE_TIMEOUT", "600"))
 MAX_DOWNLOAD_BYTES = int(os.getenv("MAX_DOWNLOAD_MB", "200")) * 1024 * 1024
 
+DEFAULT_BED_TYPE = os.getenv("DEFAULT_BED_TYPE", "Textured PEI Plate")
 DEFAULT_MACHINE = os.getenv("DEFAULT_MACHINE", "Bambu Lab X1 Carbon 0.4 nozzle")
 DEFAULT_PROCESS = os.getenv("DEFAULT_PROCESS", "0.20mm Standard @BBL X1C")
 DEFAULT_FILAMENT = os.getenv("DEFAULT_FILAMENT", "Bambu PLA Basic @BBL X1C")

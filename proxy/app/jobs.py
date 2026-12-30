@@ -35,6 +35,8 @@ class Job:
 JOBS: dict[str, Job] = {}
 
 
+SLICE_VERSION = 2  # bump when slicing changes, so older cached results are not reused
+
 MODEL_SUFFIXES = (".stl", ".3mf", ".step", ".stp")
 
 
@@ -102,7 +104,7 @@ def cache_key(src: Path, machine: str, process: str, filaments: list[str], overr
     with src.open("rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
-    h.update(json.dumps([machine, process, filaments, overrides], sort_keys=True).encode())
+    h.update(json.dumps([SLICE_VERSION, machine, process, filaments, overrides], sort_keys=True).encode())
     return h.hexdigest()
 
 

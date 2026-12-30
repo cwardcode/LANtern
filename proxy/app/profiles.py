@@ -1,4 +1,4 @@
-"""Resolve OrcaSlicer system profiles (with `inherits` chains) into flat JSON files."""
+"""Resolve OrcaSlicer system profiles (with `inherits` chains and `include` templates) into flat JSON files."""
 import json
 from functools import lru_cache
 from pathlib import Path
@@ -30,7 +30,11 @@ def resolve(kind: str, name: str) -> dict:
     data = json.loads(path.read_text())
     parent = data.get("inherits")
     merged = resolve(kind, parent) if parent else {}
-    merged.update({k: v for k, v in data.items() if k != "inherits"})
+    # Machine G-code (homing, AMS load, filament change) lives in separate `include` templates.
+    for template in data.get("include", []):
+        included = resolve(kind, template)
+        merged.update({k: v for k, v in included.items() if k not in ("name", "type", "from", "instantiation")})
+    merged.update({k: v for k, v in data.items() if k not in ("inherits", "include")})
     return merged
 
 

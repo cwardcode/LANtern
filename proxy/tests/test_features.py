@@ -12,10 +12,11 @@ client = TestClient(app)
 
 
 def test_process_overrides():
-    assert slicer.process_overrides(0.12, 150, True, 4) == {
+    assert slicer.process_overrides(0.12, 150, True, 4, "Cool Plate") == {
+        "curr_bed_type": "Cool Plate",
         "layer_height": "0.12", "sparse_infill_density": "100%", "enable_support": "1", "wall_loops": "4"}
-    assert slicer.process_overrides() == {}
-    assert slicer.process_overrides(supports=False) == {"enable_support": "0"}
+    assert slicer.process_overrides() == {"curr_bed_type": "Textured PEI Plate"}
+    assert slicer.process_overrides(supports=False)["enable_support"] == "0"
 
 
 def test_detect_events_and_merge():
@@ -99,7 +100,7 @@ def test_import_endpoint_slices_uploaded_file(tmp_path, monkeypatch):
     r = client.post("/api/jobs/import", params={"filename": "benchy.stl", "infill": 20, "supports": "true",
                                                "filaments": "A,B"}, content=b"solid x")
     assert r.status_code == 200 and r.json()["title"] == "benchy"
-    assert seen["args"][7] == {"sparse_infill_density": "20%", "enable_support": "1"}
+    assert seen["args"][7] == {"curr_bed_type": "Textured PEI Plate", "sparse_infill_density": "20%", "enable_support": "1"}
     assert seen["kwargs"]["src"].read_bytes() == b"solid x"
     assert client.post("/api/jobs/import", params={"filename": "x.stl"}, content=b"").status_code == 413
 

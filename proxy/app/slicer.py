@@ -47,9 +47,11 @@ async def slice_model(model: Path, outdir: Path, machine: str, process: str, fil
 
 
 def process_overrides(layer_height: float | None = None, infill: int | None = None,
-                      supports: bool | None = None, walls: int | None = None) -> dict:
+                      supports: bool | None = None, walls: int | None = None,
+                      bed_type: str | None = None) -> dict:
     """Translate user-facing slice options into OrcaSlicer process keys."""
-    o: dict = {}
+    # Always set: OrcaSlicer otherwise assumes a Cool Plate and a much colder bed.
+    o: dict = {"curr_bed_type": bed_type or config.DEFAULT_BED_TYPE}
     if layer_height:
         o["layer_height"] = f"{layer_height:g}"
     if infill is not None:

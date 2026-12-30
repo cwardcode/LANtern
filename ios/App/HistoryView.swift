@@ -210,7 +210,8 @@ struct ImportView: View {
             status = "Uploading and slicing…"
             let opts = ProxyClient.SliceOptions(layerHeight: layerHeight > 0 ? layerHeight : nil,
                                                 infill: infill > 0 ? Int(infill) : nil,
-                                                supports: supportsOn ? supports : nil)
+                                                supports: supportsOn ? supports : nil,
+                                                bedType: SliceOptionsEditor.selectedPlate)
             var j = try await proxy.importFile(name: name, data: data, filaments: [PrintView.profile(for: material)],
                                                options: opts, title: title, member: member)
             while !["done", "failed"].contains(j.state) {
