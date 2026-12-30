@@ -67,6 +67,11 @@ public struct PrinterStatus: Equatable, Sendable {
         if let v = Self.double(p["bed_temper"]) { bed = v }
         if let v = Self.double(p["bed_target_temper"]) { bedTarget = v }
         if let v = Self.double(p["chamber_temper"]) { chamber = v }
+        // Newer firmware (seen on X1C 01.12) reports the chamber only here; the high 16 bits hold the target.
+        if let device = p["device"] as? [String: Any], let ctc = device["ctc"] as? [String: Any],
+           let info = ctc["info"] as? [String: Any], let v = Self.int(info["temp"]) {
+            chamber = Double(v & 0xFFFF)
+        }
         if let v = Self.int(p["spd_lvl"]) { speedLevel = v }
         if let v = Self.int(p["cooling_fan_speed"]) { partFan = Self.fanPercent(v) }
         if let v = Self.int(p["big_fan1_speed"]) { auxFan = Self.fanPercent(v) }
@@ -88,7 +93,10 @@ public struct PrinterStatus: Equatable, Sendable {
             if let units = amsRoot["ams"] as? [[String: Any]] { ams = units.compactMap(Self.parseUnit) }
         }
         if let vt = p["vt_tray"] as? [String: Any] {
-            externalSpool = Self.parseTray(vt, amsId: 254, fallbackId: 254)
+            // The X1C reports the external spool as ID 255; keep one internal ID for it.
+            var tray = vt
+            tray["id"] = PrinterCommand.externalSpool
+            externalSpool = Self.parseTray(tray, amsId: PrinterCommand.externalSpool, fallbackId: nil)
         }
     }
 

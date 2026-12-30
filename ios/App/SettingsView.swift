@@ -43,7 +43,7 @@ struct SettingsView: View {
                 }
                 Section {
                     Button("Save & reconnect") { store.saveSettings(); store.connect() }.fontWeight(.semibold)
-                    if let e = store.lastError { Text(e).foregroundStyle(.red).font(.footnote) }
+                    if let e = store.saveError ?? store.lastError { Text(e).foregroundStyle(.red).font(.footnote) }
                 }
             }
             .navigationTitle("Settings")

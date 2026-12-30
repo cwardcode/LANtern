@@ -11,6 +11,7 @@ final class AppStore: ObservableObject {
     @Published var connected = false
     @Published var hasPrinterStatus = false
     @Published var lastError: String?
+    @Published var saveError: String?
 
     @Published var printerIP = UserDefaults.standard.string(forKey: "ip") ?? ""
     @Published var serial = UserDefaults.standard.string(forKey: "serial") ?? ""
@@ -44,8 +45,10 @@ final class AppStore: ObservableObject {
         UserDefaults.standard.set(printerIP, forKey: "ip")
         UserDefaults.standard.set(serial, forKey: "serial")
         UserDefaults.standard.set(proxyURL, forKey: "proxy")
-        Keychain.set("accessCode", accessCode)
-        Keychain.set("proxyToken", proxyToken)
+        let codeSaved = Keychain.set("accessCode", accessCode)
+        let tokenSaved = Keychain.set("proxyToken", proxyToken)
+        saveError = codeSaved && tokenSaved ? nil
+            : "Couldn't save the access code or token to the Keychain. They will be lost when the app restarts."
     }
 
     func connect() {
@@ -169,11 +172,12 @@ final class AppStore: ObservableObject {
 }
 
 enum Keychain {
-    static func set(_ key: String, _ value: String) {
+    @discardableResult
+    static func set(_ key: String, _ value: String) -> Bool {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key]
         SecItemDelete(q as CFDictionary)
-        guard !value.isEmpty else { return }
-        SecItemAdd(q.merging([kSecValueData as String: Data(value.utf8)]) { $1 } as CFDictionary, nil)
+        guard !value.isEmpty else { return true }
+        return SecItemAdd(q.merging([kSecValueData as String: Data(value.utf8)]) { $1 } as CFDictionary, nil) == errSecSuccess
     }
 
     static func get(_ key: String) -> String? {

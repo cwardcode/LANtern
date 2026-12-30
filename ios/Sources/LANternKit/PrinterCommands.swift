@@ -54,8 +54,10 @@ public enum PrinterCommand {
 
     public static func setTray(amsId: Int, trayId: Int, colorHex: String, type: String,
                                infoIdx: String, tempMin: Int, tempMax: Int) -> [String: Any] {
-        print("ams_filament_setting", [
-            "ams_id": amsId, "tray_id": trayId, "tray_color": colorHex.uppercased() + "FF",
+        // The printer addresses the external spool as unit 255, tray 254.
+        let external = amsId == externalSpool
+        return print("ams_filament_setting", [
+            "ams_id": external ? 255 : amsId, "tray_id": external ? externalSpool : trayId, "tray_color": colorHex.uppercased() + "FF",
             "nozzle_temp_min": tempMin, "nozzle_temp_max": tempMax, "tray_type": type,
             "setting_id": "", "tray_info_idx": infoIdx,
         ])

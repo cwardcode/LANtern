@@ -92,7 +92,7 @@ struct TrayEditor: View {
                 }
                 ColorPicker("Color", selection: $color, supportsOpacity: false)
             }
-            .navigationTitle("Slot \(tray.trayId + 1)")
+            .navigationTitle(tray.amsId == PrinterCommand.externalSpool ? "External spool" : "Slot \(tray.trayId + 1)")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear {
                 color = Color(hex: tray.colorHex)

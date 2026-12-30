@@ -72,4 +72,21 @@ final class PrinterStatusTests: XCTestCase {
         let second = try decoder.decode(ModelSummary.self, from: Data(b.utf8))
         XCTAssertNotEqual(first.marketplaceIdentity, second.marketplaceIdentity)
     }
+
+    func testChamberFromDeviceReportAndExternalSpool255() {
+        var status = PrinterStatus()
+        status.apply(report: ["print": [
+            "device": ["ctc": ["info": ["temp": (60 << 16) | 28]]],
+            "vt_tray": ["id": "255", "tray_type": "PETG"],
+        ]])
+        XCTAssertEqual(status.chamber, 28)
+        XCTAssertEqual(status.externalSpool?.id, PrinterCommand.externalSpool)
+        XCTAssertEqual(status.externalSpool?.trayId, PrinterCommand.externalSpool)
+
+        let cmd = PrinterCommand.setTray(amsId: 254, trayId: 254, colorHex: "ff0000", type: "PETG",
+                                         infoIdx: "GFG99", tempMin: 220, tempMax: 260)
+        let body = cmd["print"] as? [String: Any]
+        XCTAssertEqual(body?["ams_id"] as? Int, 255)
+        XCTAssertEqual(body?["tray_id"] as? Int, 254)
+    }
 }
