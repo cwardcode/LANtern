@@ -63,6 +63,32 @@ public enum PrinterCommand {
         ])
     }
 
+    public enum Detector: String, Sendable {
+        case firstLayer = "first_layer_inspector", spaghetti = "spaghetti_detector"
+        case printing = "printing_monitor", buildPlate = "buildplate_marker_detector"
+    }
+
+    public static func detector(_ detector: Detector, on: Bool, sensitivity: String? = nil) -> [String: Any] {
+        var body: [String: Any] = [
+            "sequence_id": "0", "command": "xcam_control_set", "module_name": detector.rawValue,
+            "control": on, "enable": on, "print_halt": true,
+        ]
+        if let sensitivity { body["halt_print_sensitivity"] = sensitivity }
+        return ["xcam": body]
+    }
+
+    public enum Option: String, Sendable {
+        case autoRecovery = "auto_recovery", amsAutoRefill = "auto_switch_filament", promptSound = "sound_enable"
+    }
+
+    public static func option(_ option: Option, on: Bool) -> [String: Any] {
+        print("print_option", [option.rawValue: on])
+    }
+
+    public static func cameraRecording(on: Bool) -> [String: Any] {
+        ["camera": ["sequence_id": "0", "command": "ipcam_record_set", "control": on ? "enable" : "disable"]]
+    }
+
     public struct PrintOptions: Sendable {
         public var bedLeveling = true, flowCalibration = true, vibrationCalibration = true
         public var layerInspect = true, timelapse = false

@@ -15,14 +15,15 @@ iPhone app ──MQTT/TLS :8883──▶ printer          status, controls, AMS,
 ## Features
 | Area | What you get |
 |---|---|
-| Status | Progress ring, ETA, layer, state, nozzle/bed/chamber temps, fans, speed, light, HMS alerts |
+| Status | Progress ring, ETA, layer, state and current stage, nozzle/bed/chamber temps, fans, speed, light, HMS alerts, nozzle, Wi-Fi, SD card |
+| Printer options | AI monitoring (spaghetti, first layer, print monitor, build plate, sensitivity), step-loss recovery, sounds, recording, AMS filament backup and RFID/remaining settings |
 | Controls | Pause/resume/stop (with confirm), speed profile, light, fans, temperature targets, home |
-| AMS | Standard AMS spool view with remaining %, humidity, load/unload, edit material and colour, external spool; AMS-HT control and mapping are not supported |
+| AMS | Standard AMS spool view with remaining %, humidity and temperature, load/unload, edit material and colour, external spool; AMS-HT control and mapping are not supported |
 | Camera | Live view (inline + full screen) |
 | Files | History with thumbnails and one-tap **reprint**; browse the SD card (reprint any `.3mf`, play timelapse videos); **import** STL/3MF/STEP/ZIP files, from Files or the in-app model browser |
 | Models | Browse popular/newest and search all enabled sites at once, infinite scroll, NSFW toggle, **favourites** |
 | Printing | Pick file and material → optional layer height / infill / supports → slice on the proxy (results are **cached**) → per-filament AMS mapping (auto-suggested) → print options (bed leveling, flow, vibration, first-layer inspection, timelapse) → upload → start |
-| Tools | Jog X/Y/Z, home, extrude/retract, calibration, AMS RFID settings, G-code console (wrench icon on the Printer tab) |
+| Tools | Jog X/Y/Z, home, extrude/retract, calibration, G-code console (wrench icon on the Printer tab) |
 | Inventory | Track spools by weight, assign them to AMS slots; prints deduct estimated usage; warnings for shortfalls and low spools |
 | Alerts | Local notifications (finished/failed/paused, low AMS filament); plain-English **HMS** explanations; Live Activity + home-screen widget |
 | Push relay | The proxy can watch the printer 24/7 and push to your phone via ntfy, fire a Home Assistant webhook, and publish HA sensors over MQTT |
@@ -134,11 +135,12 @@ The SwiftUI app target only builds on macOS/Xcode. Layout: `proxy/app` (FastAPI,
 
 ## Verification status and known limits
 - **Firmware target, not a compatibility guarantee:** Bambu's [X1/X1C release history](https://wiki.bambulab.com/zh/x1/manual/X1-X1C-firmware-release-history) lists 01.12.01.00 and documents Developer Mode from 01.08.05.00. Its [Developer Mode guide](https://wiki.bambulab.com/zh/knowledge-sharing/enable-developer-mode) says LAN mode opens MQTT, live view, and FTP; it does not specify every command. See the [accessible release-history mirror](https://github.com/kuaner/bambu-wiki/blob/3fa99cd7ad603e8f0c2e1d1102ed2de66045677d/pages/zh/x1/manual/X1-X1C-firmware-release-history.md) and [guide mirror](https://github.com/kuaner/bambu-wiki/blob/3fa99cd7ad603e8f0c2e1d1102ed2de66045677d/pages/zh/knowledge-sharing/enable-developer-mode.md).
-- **Partly verified** on an X1C with 01.12.01.00 (iOS 26.5 Simulator, not a physical iPhone): MQTT status, motion and fan controls, SD card listing and file info, upload, and the camera. This printer has no `/cache` folder (uploading there fails with FTPS 553), so uploads go to the storage root. **Not verified:** print start, AMS load/unload and editing, external spool commands, calibration.
+- **Partly verified** on an X1C with 01.12.01.00 (iOS 26.5 Simulator, not a physical iPhone): MQTT status, motion and fan controls, SD card listing and file info, upload, and the camera. This printer has no `/cache` folder (uploading there fails with FTPS 553), so uploads go to the storage root. **Not verified:** changing printer options, print start, AMS load/unload and editing, external spool commands, calibration.
 - Live marketplace search worked for Printables, MyMiniFactory and Cults3D. Thingiverse was blocked. In-app browser downloads are not yet verified against each site.
 - Marketplace changes are based on community clients for [Printables](https://github.com/Danial-Changez/Nexus/blob/5a0b836b365077747c53a050dd334d07d1c240d6/server/models/printables.ts), [Printables downloads](https://github.com/GLechevalier/OpenGalatea/blob/76efbd933996f5bf33ab5321891804339fcae707/src/tools/printables_mcp.py), [Thingiverse](https://github.com/hanwol525/3d-scraper/blob/e613a26a7ccb417be54cce28634667d66da8f42b/providers/thingiverse.py), [MyMiniFactory](https://github.com/codeofaxel/Kiln/blob/d93f53c70d6149989f7c1f44a2df31d383c31cf0/kiln/src/kiln/marketplaces/myminifactory.py) and [Cults3D](https://github.com/Danial-Changez/Nexus/blob/5a0b836b365077747c53a050dd334d07d1c240d6/server/models/cults3d.ts). APIs, sort options and authorization can change.
 - Adult filtering depends on each site's response and is **not a parental-control guarantee**. Printables and Cults3D results with unknown safety are excluded by default; Thingiverse and MyMiniFactory may omit safety information. Search with adult content enabled can still be limited by provider policies.
 - The UI disables control/mapping for nonstandard AMS units such as AMS-HT until their commands are verified. Calibration and AMS settings remain community-derived and unverified on this firmware; use caution.
+- Not implemented from Bambu Handy: skipping objects mid-print, AMS drying, flow (K) profiles, firmware updates, and anything that needs Bambu's cloud (MakerWorld account, remote access away from home).
 - Thangs and MakerWorld have no usable public API; use the in-app browser or file import.
 - Slicing uses one material for the whole model; true multi-colour from a single-colour model isn't supported (multi-colour 3MFs and pre-sliced files work, and you can map each filament to a slot).
 - Push while the app is closed requires the proxy monitor and ntfy; Live Activities update only while the app runs.

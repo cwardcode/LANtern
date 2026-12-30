@@ -139,3 +139,9 @@ def test_safe_name_keeps_extension():
     assert jobs._safe("x" * 200 + ".stl").endswith("x.stl")
     assert jobs._safe("x" * 200 + ".gcode.3mf").endswith(".gcode.3mf")
     assert len(jobs._safe("x" * 200 + ".stl")) == 80
+
+
+def test_monitor_reads_chamber_from_device_report():
+    state = monitor.merge_report({}, {"print": {"device": {"ctc": {"info": {"temp": (60 << 16) | 27}}}}})
+    assert state["chamber_temper"] == 27
+    assert monitor.merge_report(state, {"print": {"device": {}}})["chamber_temper"] == 27

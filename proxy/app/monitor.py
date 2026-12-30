@@ -21,6 +21,10 @@ def merge_report(state: dict, report: dict) -> dict:
               "chamber_temper", "subtask_name", "layer_num", "total_layer_num"):
         if k in p:
             state[k] = p[k]
+    try:  # newer firmware reports the chamber only here; high 16 bits hold the target
+        state["chamber_temper"] = int(p["device"]["ctc"]["info"]["temp"]) & 0xFFFF
+    except (KeyError, TypeError, ValueError):
+        pass
     if "hms" in p:
         state["hms"] = p["hms"]
     return state

@@ -89,4 +89,34 @@ final class PrinterStatusTests: XCTestCase {
         XCTAssertEqual(body?["ams_id"] as? Int, 255)
         XCTAssertEqual(body?["tray_id"] as? Int, 254)
     }
+
+    /// Field shapes taken from an X1C on firmware 01.12.01.00.
+    func testOptionsStageAndAMSEnvironment() {
+        var status = PrinterStatus()
+        XCTAssertNil(status.autoRecovery)
+        status.apply(report: ["print": [
+            "gcode_state": "RUNNING", "stg_cur": 2, "home_flag": -1067072112, "nozzle_diameter": "0.4",
+            "sdcard": true, "ipcam": ["ipcam_record": "enable"],
+            "xcam": ["spaghetti_detector": true, "first_layer_inspector": false, "halt_print_sensitivity": "medium"],
+            "ams": ["power_on_flag": true, "insert_flag": false,
+                    "ams": [["id": "0", "humidity": "2", "humidity_raw": "34", "temp": "29.2", "tray": []]]],
+        ]])
+        XCTAssertEqual(status.stageName, "Preheating bed")
+        XCTAssertEqual(status.autoRecovery, true)
+        XCTAssertEqual(status.amsRemainEstimate, true)
+        XCTAssertEqual(status.amsAutoRefill, true)
+        XCTAssertEqual(status.promptSound, false)
+        XCTAssertEqual(status.cameraRecording, true)
+        XCTAssertEqual(status.spaghettiDetection, true)
+        XCTAssertEqual(status.firstLayerInspection, false)
+        XCTAssertEqual(status.amsReadOnInsert, false)
+        XCTAssertEqual(status.ams[0].humidityPercent, 34)
+        XCTAssertEqual(status.ams[0].temperature, 29.2)
+
+        let cmd = PrinterCommand.detector(.spaghetti, on: false, sensitivity: "low")["xcam"] as? [String: Any]
+        XCTAssertEqual(cmd?["module_name"] as? String, "spaghetti_detector")
+        XCTAssertEqual(cmd?["control"] as? Bool, false)
+        let option = PrinterCommand.option(.promptSound, on: true)["print"] as? [String: Any]
+        XCTAssertEqual(option?["sound_enable"] as? Bool, true)
+    }
 }

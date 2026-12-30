@@ -23,6 +23,7 @@ struct DashboardView: View {
                     CameraCard()
                     temperatureCard
                     controlsCard
+                    optionsLink
                     if !s.hms.isEmpty { alertsCard }
                 }
                 .padding()
@@ -87,6 +88,7 @@ struct DashboardView: View {
                 ProgressRing(value: Double(s.percent) / 100, tint: stateColor).frame(width: 130, height: 130)
                 VStack(alignment: .leading, spacing: 8) {
                     Text(s.jobName.isEmpty ? "No active job" : s.jobName).font(.headline).lineLimit(2)
+                    if let stage = s.stageName { Text(stage).font(.subheadline.weight(.semibold)).foregroundStyle(stateColor) }
                     Label(remaining, systemImage: "clock").font(.subheadline).foregroundStyle(.secondary)
                     Label("Layer \(s.layer) of \(s.totalLayers)", systemImage: "square.3.layers.3d")
                         .font(.subheadline).foregroundStyle(.secondary)
@@ -178,6 +180,19 @@ struct DashboardView: View {
                 }
             } label: { Image(systemName: "chevron.up.chevron.down").font(.footnote) }
         }
+    }
+
+    var optionsLink: some View {
+        NavigationLink { PrinterOptionsView() } label: {
+            Card {
+                HStack {
+                    Label("Printer options", systemImage: "switch.2").font(.headline)
+                    Spacer()
+                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                }
+            }
+        }
+        .buttonStyle(.plain)
     }
 
     var alertsCard: some View {

@@ -22,8 +22,14 @@ struct AMSView: View {
                     }
                     ForEach(store.status.ams) { unit in
                         Card(title: (0...3).contains(unit.id) ? "AMS \(unit.id + 1)" : "Unsupported AMS \(unit.id)", icon: "square.stack.3d.up.fill") {
-                            Label("Humidity level \(unit.humidity)", systemImage: "humidity.fill")
-                                .font(.footnote).foregroundStyle(.secondary)
+                            HStack(spacing: 16) {
+                                Label(unit.humidityPercent.map { "Humidity \($0)%" } ?? "Humidity level \(unit.humidity)",
+                                      systemImage: "humidity.fill")
+                                if let t = unit.temperature {
+                                    Label(String(format: "%.0f°C", t), systemImage: "thermometer.medium")
+                                }
+                            }
+                            .font(.footnote).foregroundStyle(.secondary)
                             if !(0...3).contains(unit.id) {
                                 Text("This AMS type cannot yet be controlled or mapped for printing in LANtern.")
                                     .font(.footnote).foregroundStyle(.orange)

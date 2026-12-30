@@ -1,7 +1,7 @@
 import LANternKit
 import SwiftUI
 
-/// Manual motion, extrusion, calibration, G-code console and AMS settings.
+/// Manual motion, extrusion, calibration and G-code console.
 struct ToolsView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) var dismiss
@@ -9,9 +9,6 @@ struct ToolsView: View {
     @State private var extrudeMM = 10.0
     @State private var calibration: PrinterCommand.Calibration = [.bedLeveling]
     @State private var gcode = ""
-    @State private var readOnStartup = true
-    @State private var readOnInsert = true
-    @State private var remainingEstimate = true
     @State private var confirmCalibrate = false
 
     private var toolsAvailable: Bool {
@@ -49,15 +46,6 @@ struct ToolsView: View {
                     toggle("Vibration compensation", .vibration)
                     toggle("Motor noise cancellation", .motorNoise)
                     Button("Run calibration") { confirmCalibrate = true }.disabled(calibration.isEmpty)
-                }
-                Section("AMS settings") {
-                    Toggle("Read RFID on startup", isOn: $readOnStartup)
-                    Toggle("Read RFID on insert", isOn: $readOnInsert)
-                    Toggle("Estimate remaining filament", isOn: $remainingEstimate)
-                    Button("Apply to AMS 1") {
-                        store.send(PrinterCommand.amsSettings(amsId: 0, readOnStartup: readOnStartup,
-                                                              readOnInsert: readOnInsert, remainingEstimate: remainingEstimate))
-                    }
                 }
                 Section("G-code console") {
                     TextField("e.g. M106 P1 S255", text: $gcode, axis: .vertical)

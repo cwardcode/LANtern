@@ -17,6 +17,8 @@ public struct AMSTray: Equatable, Identifiable, Sendable {
 public struct AMSUnit: Equatable, Identifiable, Sendable {
     public var id: Int
     public var humidity: Int
+    public var humidityPercent: Int?
+    public var temperature: Double?
     public var trays: [AMSTray]
 }
 
@@ -43,6 +45,44 @@ public struct PrinterStatus: Equatable, Sendable {
     public var externalSpool: AMSTray?
     public var activeTray = 255        // 254 external, 255 none
     public var hms: [HMSEntry] = []
+    public var stage = -1
+    public var nozzleDiameter = ""
+    public var nozzleType = ""
+    public var sdCard: Bool?
+    public var cameraRecording: Bool?
+    // AI monitoring and printer options. Nil until the printer reports them.
+    public var firstLayerInspection: Bool?
+    public var spaghettiDetection: Bool?
+    public var printingMonitor: Bool?
+    public var buildPlateDetection: Bool?
+    public var haltSensitivity: String?
+    public var homeFlag: Int?
+    public var amsReadOnStartup: Bool?
+    public var amsReadOnInsert: Bool?
+
+    public var autoRecovery: Bool? { flag(0x10) }
+    public var amsRemainEstimate: Bool? { flag(0x80) }
+    public var amsAutoRefill: Bool? { flag(0x400) }
+    public var promptSound: Bool? { flag(0x20000) }
+    private func flag(_ bit: Int) -> Bool? { homeFlag.map { $0 & bit != 0 } }
+
+    /// What the printer is doing right now, for the stages a user is likely to see.
+    public var stageName: String? {
+        let names = [
+            1: "Auto bed leveling", 2: "Preheating bed", 3: "Vibration compensation", 4: "Changing filament",
+            5: "Paused by G-code", 6: "Paused: filament ran out", 7: "Heating nozzle", 8: "Calibrating extrusion",
+            9: "Scanning bed", 10: "Inspecting first layer", 11: "Identifying build plate",
+            12: "Calibrating Micro Lidar", 13: "Homing toolhead", 14: "Cleaning nozzle", 15: "Checking nozzle temperature",
+            16: "Paused by user", 17: "Paused: front cover fell", 18: "Calibrating Micro Lidar",
+            19: "Calibrating flow", 20: "Paused: nozzle temperature fault", 21: "Paused: bed temperature fault",
+            22: "Unloading filament", 23: "Paused: skipped step", 24: "Loading filament",
+            25: "Calibrating motor noise", 26: "Paused: AMS lost", 27: "Paused: heatbreak fan slow",
+            28: "Paused: chamber temperature fault", 29: "Cooling chamber", 30: "Paused by G-code",
+            34: "Paused: first layer error", 35: "Paused: nozzle clog", 49: "Heating chamber",
+            54: "Waiting for bed temperature",
+        ]
+        return isPrinting || isPaused ? names[stage] : nil
+    }
 
     public init() {}
 
@@ -78,6 +118,19 @@ public struct PrinterStatus: Equatable, Sendable {
         if let v = Self.int(p["big_fan2_speed"]) { chamberFan = Self.fanPercent(v) }
         if let v = p["subtask_name"] as? String { jobName = v }
         if let v = p["wifi_signal"] as? String { wifiSignal = v }
+        if let v = Self.int(p["stg_cur"]) { stage = v }
+        if let v = p["nozzle_diameter"] { nozzleDiameter = "\(v)" }
+        if let v = p["nozzle_type"] as? String { nozzleType = v }
+        if let v = p["sdcard"] as? Bool { sdCard = v }
+        if let v = Self.int(p["home_flag"]) { homeFlag = v }
+        if let v = (p["ipcam"] as? [String: Any])?["ipcam_record"] as? String { cameraRecording = v == "enable" }
+        if let xcam = p["xcam"] as? [String: Any] {
+            if let v = xcam["first_layer_inspector"] as? Bool { firstLayerInspection = v }
+            if let v = xcam["spaghetti_detector"] as? Bool { spaghettiDetection = v }
+            if let v = xcam["printing_monitor"] as? Bool { printingMonitor = v }
+            if let v = xcam["buildplate_marker_detector"] as? Bool { buildPlateDetection = v }
+            if let v = xcam["halt_print_sensitivity"] as? String { haltSensitivity = v }
+        }
         if let lights = p["lights_report"] as? [[String: Any]],
            let l = lights.first(where: { $0["node"] as? String == "chamber_light" }) {
             chamberLight = (l["mode"] as? String) == "on"
@@ -90,6 +143,8 @@ public struct PrinterStatus: Equatable, Sendable {
         }
         if let amsRoot = p["ams"] as? [String: Any] {
             if let v = Self.int(amsRoot["tray_now"]) { activeTray = v }
+            if let v = amsRoot["power_on_flag"] as? Bool { amsReadOnStartup = v }
+            if let v = amsRoot["insert_flag"] as? Bool { amsReadOnInsert = v }
             if let units = amsRoot["ams"] as? [[String: Any]] { ams = units.compactMap(Self.parseUnit) }
         }
         if let vt = p["vt_tray"] as? [String: Any] {
@@ -119,7 +174,8 @@ public struct PrinterStatus: Equatable, Sendable {
     static func parseUnit(_ u: [String: Any]) -> AMSUnit? {
         guard let id = int(u["id"]) else { return nil }
         let trays = (u["tray"] as? [[String: Any]] ?? []).compactMap { parseTray($0, amsId: id, fallbackId: nil) }
-        return AMSUnit(id: id, humidity: int(u["humidity"]) ?? 0, trays: trays)
+        return AMSUnit(id: id, humidity: int(u["humidity"]) ?? 0, humidityPercent: int(u["humidity_raw"]),
+                       temperature: double(u["temp"]), trays: trays)
     }
 
     static func parseTray(_ t: [String: Any], amsId: Int, fallbackId: Int?) -> AMSTray? {
