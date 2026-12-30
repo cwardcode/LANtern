@@ -8,7 +8,7 @@ iPhone app ──MQTT/TLS :8883──▶ printer          status, controls, AMS,
     │
     └─HTTP─▶ lantern-proxy (home server) ──FTPS :990──▶ printer       file upload / file browser
                  ├─ RTSPS :322 ─▶ ffmpeg ─▶ MJPEG                     live camera
-                 ├─ search/browse: Printables, Thingiverse, MyMiniFactory (incl. optional adult content)
+                 ├─ search/browse: Printables, Thingiverse, MyMiniFactory, Cults3D (incl. optional adult content)
                  └─ slice: OrcaSlicer CLI → .gcode.3mf
 ```
 
@@ -46,6 +46,7 @@ curl http://localhost:8787/health
 | `LANTERN_TOKEN` | Shared secret the app sends (recommended). Leave empty to disable auth. |
 | `THINGIVERSE_TOKEN` | Enables Thingiverse ([app token](https://www.thingiverse.com/developers)) |
 | `MYMINIFACTORY_KEY` | Enables MyMiniFactory ([API key](https://www.myminifactory.com/settings/developer)) |
+| `CULTS3D_USER`, `CULTS3D_KEY` | Enables Cults3D (your username and an [API key](https://cults3d.com/en/api/keys)); only free models can be downloaded |
 
 Printables needs no key. `/health` lists the enabled providers. The first build downloads OrcaSlicer
 and takes several minutes. Do not expose port 8787 to the internet; the camera URL carries the access code.
@@ -93,7 +94,17 @@ The SwiftUI app target only builds on macOS/Xcode. Layout: `proxy/app` (FastAPI,
 
 ## Verification status and known limits
 - Verified: proxy unit tests, Docker image build, a real OrcaSlicer slice of an STL inside the container, `LANternKit` tests on Linux.
-- **Not verified**: the SwiftUI app (only syntax-checked; needs Xcode) and any traffic to a real printer or to the Printables/Thingiverse/MyMiniFactory APIs (no network access during development). Printables uses an unofficial GraphQL API, and its NSFW and sort arguments are unconfirmed; the proxy retries without them if rejected. Expect small fixes on first run.
+- **Not verified**: the SwiftUI app (only syntax-checked; needs Xcode) and any traffic to a real printer or to the Printables/Thingiverse/MyMiniFactory APIs (no network access during development). Cults3D's GraphQL field names and Printables' unofficial API are unconfirmed, and Printables' NSFW and sort arguments are unconfirmed; the proxy retries without them if rejected. Expect small fixes on first run.
 - Background push is not possible without cloud; notifications only fire while the app is alive.
 - Slicing uses one material for the whole model; multi-colour works for files already sliced or authored as multi-colour 3MF.
 - The SD-card browser is read-only.
+
+## Roadmap ideas
+- Reprint from the SD card / print history, with timelapse and thumbnails
+- Multi-colour slicing from a single-colour model (per-part filament assignment) and plate/profile options (layer height, infill, supports)
+- Favourites, collections and a local slice cache
+- Home Assistant integration (MQTT sensors, print-done automations) and a push relay for notifications while the app is closed
+- Filament inventory with spool weight tracking and low-filament warnings
+- Home-screen widget and Live Activity for print progress
+- Maintenance/HMS error lookup with plain-language explanations
+- More sources (Thangs, MakerWorld imports of files you've downloaded yourself)

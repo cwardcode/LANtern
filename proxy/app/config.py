@@ -7,6 +7,8 @@ ORCA_PROFILES = Path(os.getenv("ORCA_PROFILES", "/opt/orca/resources/profiles"))
 API_TOKEN = os.getenv("LANTERN_TOKEN", "")
 THINGIVERSE_TOKEN = os.getenv("THINGIVERSE_TOKEN", "")
 MMF_KEY = os.getenv("MYMINIFACTORY_KEY", "")
+CULTS_USER = os.getenv("CULTS3D_USER", "")
+CULTS_KEY = os.getenv("CULTS3D_KEY", "")
 SLICE_TIMEOUT = int(os.getenv("SLICE_TIMEOUT", "600"))
 MAX_DOWNLOAD_BYTES = int(os.getenv("MAX_DOWNLOAD_MB", "200")) * 1024 * 1024
 

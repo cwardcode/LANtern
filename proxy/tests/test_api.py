@@ -59,3 +59,35 @@ def test_nsfw_filtered_by_default(monkeypatch):
     monkeypatch.setattr("app.main.all_providers", lambda: {"p": P()})
     assert len(client.get("/api/search").json()) == 1
     assert len(client.get("/api/search", params={"nsfw": "true"}).json()) == 2
+
+
+def test_cults3d_maps_results_and_skips_paid_files(monkeypatch):
+    import asyncio
+
+    from app.providers.cults3d import Cults3DProvider
+
+    p = Cults3DProvider()
+
+    async def fake(query, variables):
+        if "creationsBatch" in query:
+            return {"creationsBatch": {"results": [{"identifier": "abc", "name": "Vase", "url": "u",
+                                                    "illustrationImageUrl": "i", "likesCount": 4, "creator": {"nick": "me"}}]}}
+        return {"creation": {"blueprints": [{"identifier": "1", "fileUrl": "https://x/y/vase.stl?sig=1"},
+                                            {"identifier": "2", "fileUrl": None}]}}
+
+    monkeypatch.setattr(p, "_gql", fake)
+    r = asyncio.run(p.search("vase"))
+    assert r[0].id == "abc" and r[0].author == "me" and r[0].likes == 4
+    files = asyncio.run(p.files("abc"))
+    assert [(f.name, f.kind) for f in files] == [("vase.stl", "stl")]
+    assert asyncio.run(p.download_url("abc", "1")).startswith("https://x/y/vase.stl")
+
+
+def test_cults3d_enabled_only_with_credentials(monkeypatch):
+    from app.providers.cults3d import Cults3DProvider
+
+    monkeypatch.setattr(config, "CULTS_USER", "")
+    assert not Cults3DProvider().enabled
+    monkeypatch.setattr(config, "CULTS_USER", "u")
+    monkeypatch.setattr(config, "CULTS_KEY", "k")
+    assert Cults3DProvider().enabled
