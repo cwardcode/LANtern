@@ -5,3 +5,4 @@ __pycache__/
 .env
 ios/App/Info.plist
 ios/Widgets/Info.plist
+.swiftpm/
