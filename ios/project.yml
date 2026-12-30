@@ -1,0 +1,21 @@
+name: LANtern
+options:
+  bundleIdPrefix: dev.lantern
+  deploymentTarget: { iOS: "17.0" }
+packages:
+  LANternKit: { path: . }
+  CocoaMQTT: { url: https://github.com/emqx/CocoaMQTT, from: 2.1.6 }
+targets:
+  LANtern:
+    type: application
+    platform: iOS
+    sources: [App]
+    dependencies:
+      - package: LANternKit
+      - package: CocoaMQTT
+    info:
+      path: App/Info.plist
+      properties:
+        UILaunchScreen: {}
+        NSLocalNetworkUsageDescription: LANtern talks to your printer and slicing server on your local network.
+        NSAppTransportSecurity: { NSAllowsLocalNetworking: true }

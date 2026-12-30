@@ -1,0 +1,12 @@
+services:
+  lantern-proxy:
+    build: ./proxy
+    restart: unless-stopped
+    ports: ["8787:8787"]
+    environment:
+      LANTERN_TOKEN: ${LANTERN_TOKEN:-}
+      THINGIVERSE_TOKEN: ${THINGIVERSE_TOKEN:-}
+    volumes:
+      - lantern-data:/data
+volumes:
+  lantern-data:
