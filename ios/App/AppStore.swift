@@ -44,6 +44,8 @@ final class AppStore: ObservableObject {
     @Published var models: [LocalModel] = []
     @Published var maintenance: [Maintenance] = []
     @Published var costs = CostSettings()
+    @Published var serviceChecks: [String: Date] = [:]
+    @Published var serviceFailures: [String: String] = [:]
 
     private var clients: [UUID: CocoaMQTT] = [:]
     private let liveActivity = LiveActivityManager()
@@ -56,14 +58,38 @@ final class AppStore: ObservableObject {
     private var costsFile: URL { Self.docs.appendingPathComponent("costs.json") }
     var localModelsDir: URL { Self.docs.appendingPathComponent("models", isDirectory: true) }
 
+    func journalPhoto(_ name: String) -> URL? {
+        guard !name.isEmpty, !name.contains("/") else { return nil }
+        return Self.docs.appendingPathComponent("journal").appendingPathComponent(name)
+    }
+
+    func saveJournalPhoto(_ data: Data) throws -> String {
+        let dir = Self.docs.appendingPathComponent("journal")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let name = "\(UUID().uuidString).jpg"
+        try data.write(to: dir.appendingPathComponent(name), options: .atomic)
+        return name
+    }
+
     var activePrinter: PrinterProfile? { printers.first { $0.id == selectedPrinter } }
     var history: [PrintRecord] { library.history.filter { $0.printerID == selectedPrinter || $0.printerID == nil && selectedPrinter == printers.first?.id } }
     var activeQueue: [QueueItem] { queue.filter { $0.printerID == selectedPrinter } }
+
+    func estimateCost(_ job: SliceJob, mapping: [Int]) -> Double {
+        let ids = mapping.map { scopedInventory.spool(inSlot: $0)?.id }
+        return inventory.cost(grams: job.filamentInfo.map(\.usedG), spoolIDs: ids, fallback: costs.filamentPerKg) +
+            costs.estimate(grams: 0, seconds: job.prediction ?? 0)
+    }
     func health(_ id: UUID) -> String {
         guard let s = snapshots[id] else { return "Offline" }
         if !s.connected { return "Offline" }
         if !s.fresh { return s.received == nil ? "Waiting" : "Stale" }
         return s.status.gcodeState
+    }
+
+    func checkService(_ key: String, success: Bool, message: String = "") {
+        if success { serviceChecks[key] = Date(); serviceFailures[key] = nil }
+        else { serviceFailures[key] = message }
     }
     var scopedInventory: Inventory {
         var scoped = inventory
@@ -360,15 +386,13 @@ final class AppStore: ObservableObject {
                 let before = self.snapshots[id]?.status.gcodeState ?? "IDLE"
                 var state = self.snapshots[id]?.status ?? PrinterStatus()
                 state.apply(report: obj)
-                if let p = obj["print"] as? [String: Any], let ams = p["ams"] as? [String: Any] {
-                    let raw = ams["ams"] as? [[String: Any]] ?? []
-                    let trays = raw.compactMap(PrinterStatus.parseUnit).flatMap(\.trays)
-                    if !trays.isEmpty { self.inventory.syncDetected(trays, printer: id) }
-                }
+                let trays = PrinterStatus.reportedTrays(obj)
+                if !trays.isEmpty { self.inventory.syncDetected(trays, printer: id) }
                 if let p = obj["print"] as? [String: Any], p["vt_tray"] != nil, let external = state.externalSpool {
                     self.inventory.syncDetected([external], printer: id)
                 }
                 self.setSnapshot(id, status: state)
+                self.checkService("MQTT · \(self.printers.first { $0.id == id }?.display ?? "Printer")", success: true)
                 self.syncHistory(printer: id, state: state)
                 if let p = obj["print"] as? [String: Any], p["gcode_state"] is String {
                     if self.selectedPrinter == id { self.hasPrinterStatus = true }
@@ -478,7 +502,8 @@ final class AppStore: ObservableObject {
         if record.started != nil { inventory.settle(&record) }
         if record.started != nil {
             let seconds = record.ended.map { Int($0.timeIntervalSince(record.started!)) } ?? 0
-            record.cost = costs.estimate(grams: record.usage.reduce(0, +), seconds: seconds)
+            record.cost = inventory.cost(grams: record.usage, spoolIDs: record.spoolIDs, fallback: costs.filamentPerKg) +
+                costs.estimate(grams: 0, seconds: seconds)
         }
         if before != record.state || library.history[i] != record { library.update(record) }
     }

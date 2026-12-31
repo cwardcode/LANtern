@@ -40,8 +40,8 @@ struct HistoryView: View {
                     if let preset = r.preset {
                         Button("Save preset") { store.savePreset(preset) }.tint(.accentGreen)
                     }
-                    if r.state == .finished, let preset = r.preset {
-                        Button("Reuse settings") { store.savePreset(preset) }.tint(.accentGreen)
+                    if r.state == .finished, r.preset != nil {
+                        Button("Reuse settings") { reprinting = r }.tint(.accentGreen)
                     }
                     Button("Notes") { note = r }
                 }
@@ -107,6 +107,7 @@ struct ReprintSheet: View {
                     if !usage.isEmpty {
                         Card(title: "Assign filaments", icon: "square.stack.3d.up.fill") {
                             MappingEditor(usage: usage, mapping: $mapping, trays: trays)
+                            PreflightView(usage: usage, mapping: mapping, printer: store.activePrinter?.display ?? "Printer")
                             ForEach(store.scopedInventory.shortfalls(usage: usage, mapping: mapping)) { sp in
                                 Label("\(sp.name) may run out", systemImage: "exclamationmark.triangle.fill")
                                     .font(.footnote).foregroundStyle(.orange)
@@ -272,17 +273,17 @@ struct ImportView: View {
                                 material = spool.material
                                 filament = spool.profile.isEmpty ? PrintView.profile(for: spool.material) : spool.profile
                             }
-                            if let file, let success = store.lastSuccessful(model?.title ?? file.deletingPathExtension().lastPathComponent) {
-                                Button("Use last successful settings") {
-                                    if let preset = success.preset { apply(preset) }
-                                }.buttonStyle(.bordered)
-                            }
                         })) {
                             Text("Use profile above").tag(Optional<UUID>.none)
                             ForEach(store.scopedInventory.spools.sorted { ($0.slot != nil) && ($1.slot == nil) }) { spool in
-                                Text("\(spool.name) · \(spool.material)\(spool.slot != nil ? " · loaded" : "")").tag(Optional(spool.id))
+                                Text(spoolLabel(spool)).tag(Optional(spool.id))
                             }
                         }
+                    }
+                    if let file, let success = store.lastSuccessful(model?.title ?? file.deletingPathExtension().lastPathComponent) {
+                        Button("Use last successful settings") {
+                            if let preset = success.preset { apply(preset) }
+                        }.buttonStyle(.bordered)
                     }
                     Button("Export filament profile") { Task {
                         do { if let p = store.proxy { profileDocument = BackupFile(data: try await p.profile(kind: "filament", name: filament)); exportingProfile = true } }
@@ -343,11 +344,12 @@ struct ImportView: View {
                     }
                     NavigationLink("Inspect layer toolpaths") { ToolpathView(job: job) }.buttonStyle(.bordered)
                     if let seconds = job.prediction {
-                        Text("Estimated cost: \(store.costs.estimate(grams: job.weight ?? 0, seconds: seconds), format: .currency(code: Locale.current.currency?.identifier ?? "USD"))")
+                        Text("Estimated cost: \(store.estimateCost(job, mapping: mapping), format: .currency(code: Locale.current.currency?.identifier ?? "USD"))")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     Card(title: "Assign filaments", icon: "square.stack.3d.up.fill") {
                         MappingEditor(usage: job.filamentInfo, mapping: $mapping, trays: trays)
+                        PreflightView(usage: job.filamentInfo, mapping: mapping, printer: store.activePrinter?.display ?? "Printer")
                         ForEach(store.scopedInventory.shortfalls(usage: job.filamentInfo, mapping: mapping)) { sp in
                             Label("\(sp.name) may run out (\(Int(sp.remainingGrams)) g left)", systemImage: "exclamationmark.triangle.fill")
                                 .font(.footnote).foregroundStyle(.orange)
@@ -414,6 +416,10 @@ struct ImportView: View {
     var hasDuplicateSlots: Bool {
         let real = mapping.filter { $0 != PrinterCommand.externalSpool }
         return Set(real).count != real.count
+    }
+
+    func spoolLabel(_ spool: Spool) -> String {
+        "\(spool.name) · \(spool.material)\(spool.slot != nil ? " · loaded" : "")"
     }
 
     var profileSuffix: String {

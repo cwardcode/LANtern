@@ -13,6 +13,14 @@ struct DiagnosticsView: View {
                 Button("Run checks") { Task { await run() } }.disabled(busy)
                 if busy { ProgressView() }
             }
+            Section("Service timeline") {
+                ForEach(Array(store.serviceChecks.keys).sorted(), id: \.self) { key in
+                    if let date = store.serviceChecks[key] { Text("\(key): \(date.formatted(date: .abbreviated, time: .shortened))") }
+                }
+                ForEach(Array(store.serviceFailures.keys).sorted(), id: \.self) { key in
+                    if let error = store.serviceFailures[key] { Text("\(key): \(error)").foregroundStyle(.orange) }
+                }
+            }
             if !results.isEmpty {
                 Section("Results") {
                     ForEach(results, id: \.self) { Text($0).font(.footnote) }
@@ -30,8 +38,9 @@ struct DiagnosticsView: View {
         results.append("LANtern diagnostics · \(printer)")
         guard let proxy else { results.append("Proxy: no valid URL; set it in Settings."); return }
         do {
-            results.append("Proxy: \(try await proxy.health() ? "reachable" : "unhealthy")")
-        } catch { results.append("Proxy: \(safe(error))") }
+            let ok = try await proxy.health(); store.checkService("Proxy", success: ok)
+            results.append("Proxy: \(ok ? "reachable" : "unhealthy")")
+        } catch { store.checkService("Proxy", success: false, message: safe(error)); results.append("Proxy: \(safe(error))") }
         do {
             _ = try await proxy.profiles()
             results.append("Proxy authentication: OK")
@@ -42,11 +51,14 @@ struct DiagnosticsView: View {
         else { results.append("Printer MQTT: offline; check IP, access code and LAN-only/Developer Mode") }
         do {
             _ = try await proxy.printerFiles(printerIP: ip, accessCode: code)
+            store.checkService("SD card", success: true)
             results.append("SD card: reachable")
-        } catch { results.append("SD card: \(safe(error))") }
+        } catch { store.checkService("SD card", success: false, message: safe(error)); results.append("SD card: \(safe(error))") }
         do {
-            results.append("Camera: \(try await proxy.cameraCheck(printerIP: ip, accessCode: code) ? "first frame received" : "no frame")")
-        } catch { results.append("Camera: \(safe(error))") }
+            let ok = try await proxy.cameraCheck(printerIP: ip, accessCode: code)
+            store.checkService("Camera", success: ok)
+            results.append("Camera: \(ok ? "first frame received" : "no frame")")
+        } catch { store.checkService("Camera", success: false, message: safe(error)); results.append("Camera: \(safe(error))") }
         do {
             let d = try await proxy.diagnostics(serial: serial)
             results.append("APNs: \(d.apns ? "configured" : "not configured"); \(d.sandbox ? "sandbox" : "production"); tokens start=\(d.startTokens), update=\(d.updateTokens)")

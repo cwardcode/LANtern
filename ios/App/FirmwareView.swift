@@ -25,6 +25,11 @@ struct FirmwareView: View {
                 Text("The printer must be idle and supervised. Do not power it off during an update.")
                     .font(.footnote).foregroundStyle(.secondary)
                 if !store.status.upgradeStatus.isEmpty { Text("Printer update: \(store.status.upgradeStatus) · \(store.status.upgradeProgress)%") }
+                if let filename {
+                    Text("Staged: \(filename)")
+                    Text(store.status.upgradeStatus.isEmpty ? "Waiting for touchscreen confirmation" : "Printer reports \(store.status.upgradeStatus)")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             if eligible {
                 Section("Experimental MQTT update") {

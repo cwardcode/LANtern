@@ -7,6 +7,7 @@ struct InventoryCard: View {
     @State private var adding = false
     @State private var editing: Spool?
     @State private var detail: Spool?
+    @State private var merge: (UUID, UUID)?
 
     var slots: [AMSTray] { store.status.ams.flatMap(\.trays).filter(\.supportsLegacyMapping) }
 
@@ -34,18 +35,18 @@ struct InventoryCard: View {
                         Button("Spool details & history") { detail = sp }
                         Button("Mark empty") { store.markSpoolEmpty(sp.id) }
                         ForEach(store.inventory.duplicates(sp)) { duplicate in
-                            Button("Merge into \(duplicate.name)") { store.inventory.merge(sp.id, into: duplicate.id) }
+                            Button("Merge into \(duplicate.name)") { merge = (sp.id, duplicate.id) }
                         }
                         Button("Delete", role: .destructive) { store.inventory.spools.removeAll { $0.id == sp.id } }
                     } label: {
                         Text(sp.slot.map { "AMS \($0 / 4 + 1)·\($0 % 4 + 1)" } ?? "Unloaded").font(.caption.weight(.semibold))
                     }
                 }
-                if store.inventory.spools.contains(where: { $0.archived }) {
-                    DisclosureGroup("Archived spools") {
-                        ForEach(store.inventory.spools.filter(\.archived)) { spool in
-                            Button(spool.name) { detail = spool }
-                        }
+            }
+            if store.inventory.spools.contains(where: { $0.archived }) {
+                DisclosureGroup("Archived spools") {
+                    ForEach(store.inventory.spools.filter(\.archived)) { spool in
+                        Button(spool.name) { detail = spool }
                     }
                 }
             }
@@ -54,6 +55,9 @@ struct InventoryCard: View {
         .sheet(isPresented: $adding) { AddSpoolSheet() }
         .sheet(item: $editing) { EditSpoolSheet(spool: $0) }
         .sheet(item: $detail) { spool in NavigationStack { SpoolDetails(spool: spool) } }
+        .confirmationDialog("Merge spool records?", isPresented: Binding(get: { merge != nil }, set: { if !$0 { merge = nil } })) {
+            Button("Merge") { if let (a,b) = merge { store.inventory.merge(a, into: b); merge = nil } }
+        } message: { if let (a,b) = merge { Text(store.inventory.mergePreview(a, into: b)) } }
     }
 }
 

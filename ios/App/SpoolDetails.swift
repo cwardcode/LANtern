@@ -12,6 +12,7 @@ struct ReplacementSheet: View {
                 Text("The filament in this slot changed. Was it a replacement, or a correction to the same spool?")
                 if let old = store.inventory.spools.first(where: { $0.id == replacement.old }) { Text("Previous: \(old.name) · \(old.material)") }
                 if let new = store.inventory.spools.first(where: { $0.id == replacement.new }) { Text("Detected: \(new.name) · \(new.material)") }
+                Text(store.inventory.mergePreview(replacement.new, into: replacement.old)).font(.caption).foregroundStyle(.secondary)
                 Button("New spool — keep both records") { store.inventory.resolve(replacement, correction: false); dismiss() }
                 Button("Correction — keep previous history") { store.inventory.resolve(replacement, correction: true); dismiss() }
             }.navigationTitle("Filament changed")

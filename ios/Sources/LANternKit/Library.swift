@@ -26,10 +26,11 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
     public var cost: Double?
     public var notes = ""
     public var uploadConfirmed = false
+    public var photos: [String] = []
 
     enum CodingKeys: String, CodingKey {
         case id, date, title, source, sdPath, md5, thumbnail, filaments, plate, state, started, ended, progress, reason
-        case sequenceID, spoolIDs, deductedGrams, usageOverride, preset, mapping, printerID, cost, notes, uploadConfirmed
+        case sequenceID, spoolIDs, deductedGrams, usageOverride, preset, mapping, printerID, cost, notes, uploadConfirmed, photos
     }
 
     public init(from decoder: Decoder) throws {
@@ -51,6 +52,7 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
         cost = try c.decodeIfPresent(Double.self, forKey: .cost)
         notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
         uploadConfirmed = try c.decodeIfPresent(Bool.self, forKey: .uploadConfirmed) ?? false
+        photos = try c.decodeIfPresent([String].self, forKey: .photos) ?? []
     }
 
     public init(date: Date = Date(), title: String, source: String, sdPath: String, md5: String,
@@ -294,6 +296,15 @@ public struct Inventory: Codable, Equatable, Sendable {
 
     public func spool(inSlot slot: Int) -> Spool? { spools.first { $0.slot == slot } }
 
+    public func cost(grams: [Double], spoolIDs: [UUID?], fallback: Double) -> Double {
+        zip(grams, spoolIDs).reduce(0) { total, pair in
+            let (grams, id) = pair
+            let spool = id.flatMap { id in spools.first { $0.id == id } }
+            let rate = spool.flatMap { s in s.price.map { s.totalGrams > 0 ? $0 / s.totalGrams : 0 } } ?? fallback / 1000
+            return total + max(0, grams) * rate
+        }
+    }
+
     public mutating func syncDetected(_ trays: [AMSTray], printer: UUID) {
         for tray in trays where tray.supportsLegacyMapping || tray.id == PrinterCommand.externalSpool {
             if tray.type.isEmpty {
@@ -301,6 +312,8 @@ public struct Inventory: Codable, Equatable, Sendable {
                     spools[i].slot = nil
                     event(spools[i].id, printer, tray.id, "Slot emptied")
                 }
+                if let existing = spools.first(where: { $0.printerID == printer && $0.slot == tray.id }),
+                   existing.archived && existing.matches(tray) { continue }
                 continue
             }
             let identity = spools.firstIndex(where: {
@@ -367,7 +380,13 @@ public struct Inventory: Codable, Equatable, Sendable {
                 spools[old].slot = spools[new].slot; spools[old].printerID = spools[new].printerID
                 merge(replacement.new, into: replacement.old)
             }
+
             replacements.removeAll { $0.id == replacement.id }
+        }
+
+        public func mergePreview(_ source: UUID, into target: UUID) -> String {
+            guard let a = spools.first(where: { $0.id == source }), let b = spools.first(where: { $0.id == target }) else { return "" }
+            return "\(a.name) will be removed; its history will move to \(b.name). The target's remaining weight is retained."
         }
 
         public mutating func merge(_ source: UUID, into target: UUID) {

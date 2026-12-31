@@ -16,6 +16,7 @@ public struct AMSTray: Equatable, Identifiable, Sendable {
     public var name: String = ""
     public var spoolWeight: Double?
     public var state: Int?
+    public var reported: Bool = false
     /// LANtern currently implements flat mapping and load commands for standard AMS units only.
     public var supportsLegacyMapping: Bool { (0...3).contains(amsId) && (0...3).contains(trayId) }
 }
@@ -211,13 +212,32 @@ public struct PrinterStatus: Equatable, Sendable {
             if let v = Self.int(amsRoot["tray_now"]) { activeTray = v }
             if let v = amsRoot["power_on_flag"] as? Bool { amsReadOnStartup = v }
             if let v = amsRoot["insert_flag"] as? Bool { amsReadOnInsert = v }
-            if let units = amsRoot["ams"] as? [[String: Any]] { ams = units.compactMap(Self.parseUnit) }
+            if let units = amsRoot["ams"] as? [[String: Any]] {
+                for unit in units {
+                    guard let id = Self.int(unit["id"]), let raw = unit["tray"] as? [[String: Any]] else { continue }
+                    let parsed = raw.compactMap { Self.parseTray($0, amsId: id, fallbackId: nil) }
+                    if let i = ams.firstIndex(where: { $0.id == id }) {
+                        var previous = ams[i]
+                        for tray in parsed {
+                            if let j = previous.trays.firstIndex(where: { $0.id == tray.id }) {
+                                previous.trays[j] = Self.mergeTray(previous.trays[j], tray)
+                            } else { previous.trays.append(tray) }
+                        }
+                        if let h = Self.int(unit["humidity"]) { previous.humidity = h }
+                        if let h = Self.int(unit["humidity_raw"]) { previous.humidityPercent = h }
+                        if let t = Self.double(unit["temp"]) { previous.temperature = t }
+                        ams[i] = previous
+                    } else if let parsed = Self.parseUnit(unit) { ams.append(parsed) }
+                }
+            }
         }
         if let vt = p["vt_tray"] as? [String: Any] {
             // The X1C reports the external spool as ID 255; keep one internal ID for it.
             var tray = vt
             tray["id"] = PrinterCommand.externalSpool
-            externalSpool = Self.parseTray(tray, amsId: PrinterCommand.externalSpool, fallbackId: nil)
+            if let parsed = Self.parseTray(tray, amsId: PrinterCommand.externalSpool, fallbackId: nil) {
+                externalSpool = externalSpool.map { Self.mergeTray($0, parsed) } ?? parsed
+            }
         }
     }
 
@@ -244,6 +264,12 @@ public struct PrinterStatus: Equatable, Sendable {
                        temperature: double(u["temp"]), trays: trays)
     }
 
+    public static func reportedTrays(_ report: [String: Any]) -> [AMSTray] {
+        guard let p = report["print"] as? [String: Any], let ams = p["ams"] as? [String: Any] else { return [] }
+        let raw = ams["ams"] as? [[String: Any]] ?? []
+        return raw.compactMap(parseUnit).flatMap(\.trays).filter(\.reported)
+    }
+
     static func parseTray(_ t: [String: Any], amsId: Int, fallbackId: Int?) -> AMSTray? {
         guard let trayId = int(t["id"]) ?? fallbackId else { return nil }
         let color = (t["tray_color"] as? String ?? "").prefix(6)
@@ -259,8 +285,17 @@ public struct PrinterStatus: Equatable, Sendable {
             kValue: double(t["k"]) ?? double(t["k_value"]),
             tagUID: Self.identifier(t["tag_uid"]), trayUUID: Self.identifier(t["tray_uuid"]),
             name: (t["tray_name"] as? String ?? t["filament_name"] as? String ?? t["tray_sub_brands"] as? String ?? ""),
-            spoolWeight: double(t["tray_weight"]), state: int(t["state"])
+            spoolWeight: double(t["tray_weight"]), state: int(t["state"]), reported: t["tray_type"] != nil || int(t["state"]) == 0
         )
+    }
+
+    static func mergeTray(_ old: AMSTray, _ new: AMSTray) -> AMSTray {
+        if new.type.isEmpty && new.state == 0 {
+            var empty = old; empty.type = ""; empty.state = 0; empty.reported = true; empty.tagUID = ""; empty.trayUUID = ""; empty.remain = -1
+            return empty
+        }
+        if !new.reported { return old }
+        return new
     }
 
     static func identifier(_ value: Any?) -> String {

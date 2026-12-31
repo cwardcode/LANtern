@@ -2,6 +2,15 @@ import XCTest
 @testable import LANternKit
 
 final class PrinterStatusTests: XCTestCase {
+    func testPartialAMSTrayDoesNotEraseKnownFilament() {
+        var s = PrinterStatus()
+        s.apply(report: ["print": ["ams": ["ams": [["id": "0", "tray": [["id": "0", "state": 11, "tray_type": "PLA", "remain": 75]]]]]]])
+        s.apply(report: ["print": ["ams": ["ams": [["id": "0", "tray": [["id": "0", "state": 11]]]]]]])
+        XCTAssertEqual(s.ams[0].trays[0].type, "PLA")
+        XCTAssertEqual(s.ams[0].trays[0].remain, 75)
+        s.apply(report: ["print": ["ams": ["ams": [["id": "0", "tray": [["id": "0", "state": 0]]]]]]])
+        XCTAssertEqual(s.ams[0].trays[0].type, "")
+    }
     func testIncrementalMergeAndAMS() throws {
         var s = PrinterStatus()
         let full = """

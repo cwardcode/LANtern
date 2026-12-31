@@ -179,4 +179,30 @@ final class LibraryTests: XCTestCase {
         var inv = Inventory(); inv.syncDetected(trays, printer: UUID())
         XCTAssertEqual(inv.spools.first?.totalGrams, 250)
     }
+
+    func testSpoolCostUsesPurchasePriceAndFallback() {
+        var inv = Inventory()
+        var spool = Spool(name: "Red", material: "PLA", colorHex: "FF0000", totalGrams: 250)
+        spool.price = 10
+        inv.spools = [spool]
+        XCTAssertEqual(inv.cost(grams: [100, 100], spoolIDs: [spool.id, nil], fallback: 20), 6)
+    }
+
+    func testReplacementCorrectionRetainsHistory() {
+        var inv = Inventory()
+        let p = UUID()
+        var old = Spool(name: "Old", material: "PLA", colorHex: "FF0000")
+        old.printerID = p; old.slot = 0
+        var new = Spool(name: "New", material: "PETG", colorHex: "0000FF")
+        new.printerID = p; new.slot = 0
+        inv.spools = [old, new]
+        inv.event(new.id, p, 0, "Detected")
+        let replacement = SpoolReplacement(printer: p, slot: 0, old: old.id, new: new.id)
+        inv.replacements = [replacement]
+        inv.resolve(replacement, correction: true)
+        XCTAssertEqual(inv.spools.count, 1)
+        XCTAssertEqual(inv.spools[0].id, old.id)
+        XCTAssertEqual(inv.spools[0].material, "PETG")
+        XCTAssertEqual(inv.events[0].spool, old.id)
+    }
 }
