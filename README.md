@@ -55,6 +55,7 @@ iPhone app ──MQTT/TLS :8883──▶ printer          status, controls, AMS,
 | Skip objects | Stop printing one object on a multi-object plate (prints started from LANtern) |
 | Tools | Jog X/Y/Z, home, extrude/retract, calibration, G-code console (wrench icon on the Printer tab) |
 | Inventory | Track spools by weight, assign them to AMS slots; confirmed print progress deducts estimated usage; correct failed/stopped usage manually; warnings for shortfalls and low spools |
+| AMS filament library | Loaded AMS filaments are automatically added to the inventory and appear in print-start material/filament selectors; RFID/tag IDs prevent duplicates when available, and manual names are preserved |
 | Alerts | Local notifications (finished/failed/paused, low AMS filament); plain-English **HMS** explanations; Live Activity + home-screen widget |
 | Push relay | The proxy can watch the printer 24/7 and push to your phone via ntfy (with a camera snapshot), keep the Live Activity current via APNs, fire a Home Assistant webhook, and publish HA sensors over MQTT |
 | Multiple printers | Add named Bambu printers with separate IP, serial, access code, proxy URL and token; fleet status and printer selection on the Printer tab |

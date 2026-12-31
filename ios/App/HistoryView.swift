@@ -244,7 +244,7 @@ struct ImportView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     Picker("Material", selection: $material) {
-                        ForEach(PrintView.materials, id: \.self) { Text($0) }
+                        ForEach(Array(Set(PrintView.materials + store.scopedInventory.spools.map(\.material))).sorted(), id: \.self) { Text($0) }
                     }
                     .pickerStyle(.segmented)
                     .onChange(of: material) { filament = PrintView.profile(for: material) }
@@ -259,6 +259,20 @@ struct ImportView: View {
                         ForEach(Array(Set([PrintView.profile(for: material), filament] + profiles.filter {
                             $0.uppercased().contains(material.uppercased()) && ($0.contains("@BBL X1C") || $0.contains("@BBL \(profileSuffix)"))
                         })).sorted(), id: \.self) { Text($0.replacingOccurrences(of: " @BBL X1C", with: "")).tag($0) }
+                    }
+                    if !store.scopedInventory.spools.isEmpty {
+                        Picker("Library filament", selection: Binding(get: { store.scopedInventory.spools.first(where: { $0.profile == filament })?.id },
+                                                                     set: { id in
+                            if let spool = store.scopedInventory.spools.first(where: { $0.id == id }) {
+                                material = spool.material
+                                filament = spool.profile.isEmpty ? PrintView.profile(for: spool.material) : spool.profile
+                            }
+                        })) {
+                            Text("Use profile above").tag(Optional<UUID>.none)
+                            ForEach(store.scopedInventory.spools) { spool in
+                                Text("\(spool.name) · \(spool.material)").tag(Optional(spool.id))
+                            }
+                        }
                     }
                     Button("Export filament profile") { Task {
                         do { if let p = store.proxy { profileDocument = BackupFile(data: try await p.profile(kind: "filament", name: filament)); exportingProfile = true } }

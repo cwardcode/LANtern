@@ -11,6 +11,9 @@ public struct AMSTray: Equatable, Identifiable, Sendable {
     public var tempMin: Int
     public var tempMax: Int
     public var kValue: Double? = nil
+    public var tagUID: String = ""
+    public var trayUUID: String = ""
+    public var name: String = ""
     /// LANtern currently implements flat mapping and load commands for standard AMS units only.
     public var supportsLegacyMapping: Bool { (0...3).contains(amsId) && (0...3).contains(trayId) }
 }
@@ -232,7 +235,7 @@ public struct PrinterStatus: Equatable, Sendable {
         return nil
     }
 
-    static func parseUnit(_ u: [String: Any]) -> AMSUnit? {
+    public static func parseUnit(_ u: [String: Any]) -> AMSUnit? {
         guard let id = int(u["id"]) else { return nil }
         let trays = (u["tray"] as? [[String: Any]] ?? []).compactMap { parseTray($0, amsId: id, fallbackId: nil) }
         return AMSUnit(id: id, humidity: int(u["humidity"]) ?? 0, humidityPercent: int(u["humidity_raw"]),
@@ -251,7 +254,15 @@ public struct PrinterStatus: Equatable, Sendable {
             infoIdx: t["tray_info_idx"] as? String ?? "",
             tempMin: int(t["nozzle_temp_min"]) ?? 0,
             tempMax: int(t["nozzle_temp_max"]) ?? 0,
-            kValue: double(t["k"]) ?? double(t["k_value"])
+            kValue: double(t["k"]) ?? double(t["k_value"]),
+            tagUID: Self.identifier(t["tag_uid"]), trayUUID: Self.identifier(t["tray_uuid"]),
+            name: (t["tray_name"] as? String ?? t["filament_name"] as? String ?? "")
         )
+    }
+
+    static func identifier(_ value: Any?) -> String {
+        let raw = (value as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty, raw.contains(where: { $0 != "0" && $0 != "-" }) else { return "" }
+        return raw
     }
 }

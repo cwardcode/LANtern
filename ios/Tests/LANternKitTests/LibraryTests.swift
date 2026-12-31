@@ -122,4 +122,31 @@ final class LibraryTests: XCTestCase {
         let decoded = try JSONDecoder().decode(PrintPreset.self, from: JSONEncoder().encode(preset))
         XCTAssertEqual(preset, decoded)
     }
+
+    func testAMSInventorySyncIsStableAndPreservesManualNames() {
+        let printer = UUID()
+        var inv = Inventory()
+        var status = PrinterStatus()
+        status.apply(report: ["print": ["ams": ["ams": [["id": "0", "tray": [
+            ["id": "0", "tray_type": "PLA", "tray_color": "FF0000FF", "remain": 75, "tag_uid": "ABCD"],
+            ["id": "1", "tray_type": "PETG", "tray_color": "0000FFFF", "remain": 50],
+            ["id": "2", "tray_type": "", "remain": 0]
+        ]]]]]])
+        inv.syncDetected(status.ams.flatMap(\.trays), printer: printer)
+        XCTAssertEqual(inv.spools.count, 2)
+        XCTAssertEqual(inv.spools[0].remainingGrams, 750)
+        let id = inv.spools[0].id
+        inv.spools[0].name = "My red spool"
+        inv.syncDetected(status.ams.flatMap(\.trays), printer: printer)
+        XCTAssertEqual(inv.spools.count, 2)
+        XCTAssertEqual(inv.spools[0].id, id)
+        XCTAssertEqual(inv.spools[0].name, "My red spool")
+        inv.spools[0].remainingGrams = 600
+        inv.syncDetected(status.ams.flatMap(\.trays), printer: printer)
+        XCTAssertEqual(inv.spools[0].remainingGrams, 600)
+        status.apply(report: ["print": ["ams": ["ams": [["id": "0", "tray": [["id": "0", "tray_type": "", "remain": 0]]]]]]])
+        inv.syncDetected(status.ams.flatMap(\.trays), printer: printer)
+        XCTAssertNil(inv.spools[0].slot)
+        XCTAssertEqual(inv.spools.count, 2)
+    }
 }

@@ -192,6 +192,33 @@ public struct Spool: Codable, Identifiable, Hashable, Sendable {
     public var remainingGrams: Double
     public var slot: Int?              // global AMS slot it is loaded in, if any
     public var printerID: UUID?              // global AMS slot it is loaded in, if any
+    public var tagUID: String = ""
+    public var trayUUID: String = ""
+    public var detectedMaterial: String = ""
+    public var detectedColor: String = ""
+    public var autoDetected = false
+    public var lastReportedRemain: Int?
+    public var profile: String = ""
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, material, colorHex, totalGrams, remainingGrams, slot, printerID, tagUID, trayUUID,
+             detectedMaterial, detectedColor, autoDetected, lastReportedRemain, profile
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decode(String.self, forKey: .name); material = try c.decode(String.self, forKey: .material)
+        colorHex = try c.decode(String.self, forKey: .colorHex); totalGrams = try c.decode(Double.self, forKey: .totalGrams)
+        remainingGrams = try c.decode(Double.self, forKey: .remainingGrams); slot = try c.decodeIfPresent(Int.self, forKey: .slot)
+        printerID = try c.decodeIfPresent(UUID.self, forKey: .printerID); tagUID = try c.decodeIfPresent(String.self, forKey: .tagUID) ?? ""
+        trayUUID = try c.decodeIfPresent(String.self, forKey: .trayUUID) ?? ""
+        detectedMaterial = try c.decodeIfPresent(String.self, forKey: .detectedMaterial) ?? ""
+        detectedColor = try c.decodeIfPresent(String.self, forKey: .detectedColor) ?? ""
+        autoDetected = try c.decodeIfPresent(Bool.self, forKey: .autoDetected) ?? false
+        lastReportedRemain = try c.decodeIfPresent(Int.self, forKey: .lastReportedRemain)
+        profile = try c.decodeIfPresent(String.self, forKey: .profile) ?? ""
+    }
 
     public init(name: String, material: String, colorHex: String, totalGrams: Double = 1000,
                 remainingGrams: Double? = nil, slot: Int? = nil) {
@@ -200,6 +227,13 @@ public struct Spool: Codable, Identifiable, Hashable, Sendable {
     }
 
     public var fraction: Double { totalGrams > 0 ? max(0, min(1, remainingGrams / totalGrams)) : 0 }
+
+    public func matches(_ tray: AMSTray) -> Bool {
+        if !tagUID.isEmpty && !tray.tagUID.isEmpty { return tagUID == tray.tagUID }
+        if !trayUUID.isEmpty && !tray.trayUUID.isEmpty { return trayUUID == tray.trayUUID }
+        return material.caseInsensitiveCompare(tray.type) == .orderedSame &&
+            colorHex.caseInsensitiveCompare(tray.colorHex) == .orderedSame
+    }
 }
 
 /// Spool inventory with weight tracking; usage is deducted when a print starts.
@@ -210,6 +244,41 @@ public struct Inventory: Codable, Equatable, Sendable {
     public init() {}
 
     public func spool(inSlot slot: Int) -> Spool? { spools.first { $0.slot == slot } }
+
+    public mutating func syncDetected(_ trays: [AMSTray], printer: UUID) {
+        for tray in trays where tray.supportsLegacyMapping || tray.id == PrinterCommand.externalSpool {
+            if tray.type.isEmpty {
+                for i in spools.indices where spools[i].autoDetected && spools[i].printerID == printer && spools[i].slot == tray.id {
+                    spools[i].slot = nil
+                }
+                continue
+            }
+            let found = spools.firstIndex(where: {
+                guard $0.printerID == printer || $0.printerID == nil else { return false }
+                if !$0.tagUID.isEmpty && !tray.tagUID.isEmpty { return $0.tagUID == tray.tagUID }
+                if !$0.trayUUID.isEmpty && !tray.trayUUID.isEmpty { return $0.trayUUID == tray.trayUUID }
+                return $0.slot == tray.id && $0.matches(tray)
+            }) ?? spools.firstIndex(where: { $0.printerID == printer && $0.slot == nil && $0.autoDetected && $0.matches(tray) })
+            let index: Int
+            if let found { index = found }
+            else {
+                var spool = Spool(name: tray.name.isEmpty ? tray.type : tray.name, material: tray.type, colorHex: tray.colorHex)
+                spool.printerID = printer; spool.autoDetected = true
+                spools.append(spool); index = spools.count - 1
+            }
+            for i in spools.indices where i != index && spools[i].printerID == printer && spools[i].slot == tray.id { spools[i].slot = nil }
+            spools[index].printerID = printer; spools[index].slot = tray.id
+            if !tray.tagUID.isEmpty { spools[index].tagUID = tray.tagUID }
+            if !tray.trayUUID.isEmpty { spools[index].trayUUID = tray.trayUUID }
+            spools[index].detectedMaterial = tray.type; spools[index].detectedColor = tray.colorHex
+            if tray.remain >= 0 && spools[index].lastReportedRemain != tray.remain {
+                if spools[index].autoDetected {
+                    spools[index].remainingGrams = spools[index].totalGrams * Double(tray.remain) / 100
+                }
+                spools[index].lastReportedRemain = tray.remain
+            }
+        }
+    }
 
     public mutating func assign(_ id: UUID, toSlot slot: Int?) {
         if let slot { for i in spools.indices where spools[i].slot == slot { spools[i].slot = nil } }

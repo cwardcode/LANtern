@@ -10,8 +10,8 @@ struct InventoryCard: View {
 
     var body: some View {
         Card(title: "Spool inventory", icon: "scalemass.fill") {
-            if store.inventory.spools.isEmpty {
-                Text("Add your spools to track how much filament is left.").font(.footnote).foregroundStyle(.secondary)
+            if store.scopedInventory.spools.isEmpty {
+                Text("AMS filaments appear here automatically; you can also add spools manually.").font(.footnote).foregroundStyle(.secondary)
             }
             ForEach(store.scopedInventory.spools) { sp in
                 HStack(spacing: 12) {
@@ -20,6 +20,7 @@ struct InventoryCard: View {
                         Text("\(sp.name) · \(sp.material)").font(.subheadline.weight(.semibold))
                         ProgressView(value: sp.fraction).tint(sp.remainingGrams <= store.inventory.lowThresholdGrams ? .orange : .accentGreen)
                         Text("\(Int(sp.remainingGrams)) g left").font(.caption).foregroundStyle(.secondary)
+                        if sp.autoDetected { Text("Detected by AMS").font(.caption2).foregroundStyle(.secondary) }
                     }
                     Menu {
                         ForEach(slots) { t in
@@ -45,6 +46,7 @@ private struct AddSpoolSheet: View {
     @State private var material = "PLA"
     @State private var color = Color.white
     @State private var grams = 1000.0
+    @State private var profile = ""
 
     var body: some View {
         NavigationStack {
@@ -54,6 +56,7 @@ private struct AddSpoolSheet: View {
                     ForEach(PrintView.materials, id: \.self) { Text($0) }
                 }
                 ColorPicker("Colour", selection: $color, supportsOpacity: false)
+                TextField("Optional Orca filament profile", text: $profile)
                 Stepper("Weight \(Int(grams)) g", value: $grams, in: 100...5000, step: 50)
             }
             .navigationTitle("New spool")
@@ -64,6 +67,7 @@ private struct AddSpoolSheet: View {
                         var spool = Spool(name: name.isEmpty ? material : name, material: material,
                                           colorHex: color.hexString, totalGrams: grams)
                         spool.printerID = store.selectedPrinter
+                        spool.profile = profile.trimmingCharacters(in: .whitespacesAndNewlines)
                         store.inventory.spools.append(spool)
                         dismiss()
                     }

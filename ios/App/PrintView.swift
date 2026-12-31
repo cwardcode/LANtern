@@ -143,7 +143,11 @@ struct MappingEditor: View {
                 Spacer()
                 Picker("Slot", selection: Binding(get: { mapping.indices.contains(i) ? mapping[i] : 254 },
                                                   set: { if mapping.indices.contains(i) { mapping[i] = $0 } })) {
-                    ForEach(trays) { Text("AMS \($0.amsId + 1)·\($0.trayId + 1) \($0.type)").tag($0.id) }
+                    ForEach(trays) { tray in
+                        let spool = store.scopedInventory.spool(inSlot: tray.id)
+                        Text("AMS \(tray.amsId + 1)·\(tray.trayId + 1) \(spool?.name ?? tray.type)")
+                            .tag(tray.id)
+                    }
                     Text("External").tag(PrinterCommand.externalSpool)
                 }
                 .labelsHidden()

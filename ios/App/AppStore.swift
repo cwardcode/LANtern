@@ -348,6 +348,14 @@ final class AppStore: ObservableObject {
                 let before = self.snapshots[id]?.status.gcodeState ?? "IDLE"
                 var state = self.snapshots[id]?.status ?? PrinterStatus()
                 state.apply(report: obj)
+                if let p = obj["print"] as? [String: Any], let ams = p["ams"] as? [String: Any] {
+                    let raw = ams["ams"] as? [[String: Any]] ?? []
+                    let trays = raw.compactMap(PrinterStatus.parseUnit).flatMap(\.trays)
+                    if !trays.isEmpty { self.inventory.syncDetected(trays, printer: id) }
+                }
+                if let p = obj["print"] as? [String: Any], p["vt_tray"] != nil, let external = state.externalSpool {
+                    self.inventory.syncDetected([external], printer: id)
+                }
                 self.setSnapshot(id, status: state)
                 self.syncHistory(printer: id, state: state)
                 if let p = obj["print"] as? [String: Any], p["gcode_state"] is String {
