@@ -477,6 +477,8 @@ struct ImportView: View {
     func start(_ job: SliceJob) async {
         guard let proxy = store.proxy, let printer = store.selectedPrinter else { return }
         if let queued, queued.printerID != printer { status = "This queued job belongs to another printer."; return }
+        if store.status.isPrinting || store.status.isPaused { status = "This printer is already printing or paused."; return }
+        if !store.connected || !store.hasPrinterStatus { status = "Wait for a fresh printer status before starting."; return }
         let ip = store.printerIP, code = store.accessCode
         busy = true
         defer { busy = false }

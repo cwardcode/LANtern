@@ -145,3 +145,20 @@ def test_transform_geometry_and_advanced_options():
     assert slicer.advanced_overrides({"wall_loops": 3, "infill_pattern": "gyroid"}) == {"wall_loops": "3", "infill_pattern": "gyroid"}
     with pytest.raises(ValueError): slicer.advanced_overrides({"wall_loops": 100})
     with pytest.raises(ValueError): slicer.advanced_overrides({"bad": "1"})
+
+
+def test_project_plate_operations(tmp_path):
+    source = stl()
+    data = mesh.project(source, "model.stl", "add", plate=2, name="Second")
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        assert z.namelist().count("Metadata/model_settings.config") == 1
+        root = ET.fromstring(z.read("Metadata/model_settings.config"))
+        assert len(root.findall("plate")) == 2
+    data = mesh.project(data, "model.3mf", "rename", plate=2, name="Renamed")
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        root = ET.fromstring(z.read("Metadata/model_settings.config"))
+        assert any(m.get("value") == "Renamed" for m in root.findall(".//metadata"))
+    data = mesh.project(data, "model.3mf", "move", plate=2, source=1, object_id=1)
+    data = mesh.project(data, "model.3mf", "delete", plate=1)
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        assert len(ET.fromstring(z.read("Metadata/model_settings.config")).findall("plate")) == 1

@@ -61,4 +61,14 @@ final class FleetTests: XCTestCase {
         XCTAssertEqual(s.firmware, "01.12.01.00")
         XCTAssertEqual(s.amsTypes, [128])
     }
+
+    func testNonzeroPrinterReplyIsRejected() {
+        var record = PrintRecord(title: "Cube", source: "import", sdPath: "a", md5: "m")
+        record.state = .submitted; record.sequenceID = "123"
+        var status = PrinterStatus()
+        status.apply(report: ["print": ["command": "project_file", "sequence_id": "123", "result": 42, "reason": "Rejected"]])
+        record.apply(status)
+        XCTAssertEqual(record.state, .rejected)
+        XCTAssertEqual(record.reason, "Rejected")
+    }
 }

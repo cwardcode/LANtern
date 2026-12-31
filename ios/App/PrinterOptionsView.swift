@@ -41,6 +41,11 @@ struct PrinterOptionsView: View {
                 if !s.wifiSignal.isEmpty { LabeledContent("Wi-Fi signal", value: s.wifiSignal) }
                 if let sd = s.sdCard { LabeledContent("SD card", value: sd ? "Inserted" : "Missing") }
             }
+            Section("Hardware capabilities") {
+                Text("AMS drying and firmware flashing stay disabled until verified for this printer and firmware.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Link("Bambu firmware and hardware documentation", destination: URL(string: "https://wiki.bambulab.com/en/x1/manual/X1-X1C-firmware-release-history")!)
+            }
         }
         .disabled(!store.connected || !store.hasPrinterStatus)
         .navigationTitle("Printer options")

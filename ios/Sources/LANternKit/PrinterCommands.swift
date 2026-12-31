@@ -156,6 +156,7 @@ public enum PrinterCommand {
                                    "tray_read_option": readOnInsert, "calibrate_remain_flag": remainingEstimate])
     }
 
+
     public static func data(_ message: [String: Any]) -> Data {
         (try? JSONSerialization.data(withJSONObject: message)) ?? Data()
     }

@@ -10,6 +10,7 @@ public struct AMSTray: Equatable, Identifiable, Sendable {
     public var infoIdx: String
     public var tempMin: Int
     public var tempMax: Int
+    public var kValue: Double? = nil
     /// LANtern currently implements flat mapping and load commands for standard AMS units only.
     public var supportsLegacyMapping: Bool { (0...3).contains(amsId) && (0...3).contains(trayId) }
 }
@@ -69,7 +70,9 @@ public struct PrinterStatus: Equatable, Sendable {
     public var firmware = ""
     public var amsVersion = ""
     public var amsTypes: [Int] = []
+    public var amsHardware: [Int: String] = [:]
     public var firmwareVersion = ""
+    public var drying: [Int: Int] = [:]
 
     public var autoRecovery: Bool? { flag(0x10) }
     public var amsRemainEstimate: Bool? { flag(0x80) }
@@ -180,6 +183,10 @@ public struct PrinterStatus: Equatable, Sendable {
             if let v = amsRoot["version"] as? String { amsVersion = v }
             if let units = amsRoot["ams"] as? [[String: Any]] {
                 amsTypes = units.compactMap { Self.int($0["id"]) }
+                for unit in units {
+                    if let id = Self.int(unit["id"]), let remaining = Self.int(unit["drying_remain"]) { drying[id] = remaining }
+                    if let id = Self.int(unit["id"]), let type = unit["type"] as? String { amsHardware[id] = type }
+                }
             }
             if let v = Self.int(amsRoot["tray_now"]) { activeTray = v }
             if let v = amsRoot["power_on_flag"] as? Bool { amsReadOnStartup = v }
@@ -228,7 +235,8 @@ public struct PrinterStatus: Equatable, Sendable {
             remain: int(t["remain"]) ?? -1,
             infoIdx: t["tray_info_idx"] as? String ?? "",
             tempMin: int(t["nozzle_temp_min"]) ?? 0,
-            tempMax: int(t["nozzle_temp_max"]) ?? 0
+            tempMax: int(t["nozzle_temp_max"]) ?? 0,
+            kValue: double(t["k"]) ?? double(t["k_value"])
         )
     }
 }

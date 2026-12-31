@@ -331,6 +331,7 @@ The SwiftUI app target only builds on macOS/Xcode. Layout: `proxy/app` (FastAPI,
 - Inventory deduction is a slicer-based estimate scaled by confirmed progress; it cannot measure actual extrusion. Correct failed/stopped usage in History.
 - Multi-printer routing and profile selection are implemented; only the X1C was available for hardware verification. The queue never starts a job automatically. Extra printers sharing one proxy can register separate Live Activity tokens by serial; each printer must be opened on the phone so it can register, and Apple delivery for a second physical printer has not been verified.
 - Hardware-dependent calibration, AMS drying and firmware operations remain gated: firmware is displayed when reported, but LANtern does not implement firmware flashing or unverified AMS-HT/AMS 2 Pro controls. Marketplace account/cloud features and camera-based failure detection are not added.
+- The model editor now adds, renames and deletes project plates, moves objects between them, and deletes objects. It also keeps an undo history within the editing session. AMS drying time and K values are displayed when reported; drying controls remain gated because the required hardware command was not verified. Print requests recognize numeric rejection replies and time out across all printers.
 
 ### Hardware acceptance checklist
 With the printer supervised, bed clear, and no active job: enable LAN-only mode and Developer Mode;

@@ -275,6 +275,7 @@ final class AppStore: ObservableObject {
         guard let id = selectedPrinter else { return }
         if let old = clients[id] { old.disconnect() }
         connected = false
+        setSnapshot(id, connected: false)
         hasPrinterStatus = false
         lastError = nil
         liveActivity.resendTokens()
@@ -365,6 +366,14 @@ final class AppStore: ObservableObject {
     }
 
     private func notify(_ title: String, _ body: String) {
+        let defaults = UserDefaults.standard
+        if title.contains("finished") && defaults.object(forKey: "alertsFinished") != nil && !defaults.bool(forKey: "alertsFinished") { return }
+        if title.contains("failed") && defaults.object(forKey: "alertsFailed") != nil && !defaults.bool(forKey: "alertsFailed") { return }
+        if title.contains("ran out") && defaults.object(forKey: "alertsRunout") != nil && !defaults.bool(forKey: "alertsRunout") { return }
+        if defaults.bool(forKey: "quietHours") {
+            let hour = Calendar.current.component(.hour, from: Date())
+            if hour >= 22 || hour < 7 { return }
+        }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
@@ -432,7 +441,7 @@ final class AppStore: ObservableObject {
     }
 
     private func expireSubmissions() {
-        for var record in library.history where (record.printerID == selectedPrinter || record.printerID == nil && selectedPrinter == printers.first?.id) && (record.state == .submitted || record.state == .accepted) {
+        for var record in library.history where record.state == .submitted || record.state == .accepted {
             record.timeout()
             if record.state == .unconfirmed { library.update(record) }
         }

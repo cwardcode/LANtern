@@ -8,6 +8,10 @@ struct SettingsView: View {
     @State private var found: [String] = []
     @State private var exporting = false
     @State private var document: BackupFile?
+    @AppStorage("quietHours") private var quietHours = false
+    @AppStorage("alertsFinished") private var alertsFinished = true
+    @AppStorage("alertsFailed") private var alertsFailed = true
+    @AppStorage("alertsRunout") private var alertsRunout = true
 
     var body: some View {
         NavigationStack {
@@ -79,6 +83,12 @@ struct SettingsView: View {
                         if let p = store.activePrinter {
                             var safe = p; safe.proxyURL = LANternBackup.sanitizedURL(safe.proxyURL)
                             if let data = try? JSONEncoder().encode(safe) { document = BackupFile(data: data); exporting = true }
+                        }
+                        Section("Notifications") {
+                            Toggle("Print finished", isOn: $alertsFinished)
+                            Toggle("Print failed", isOn: $alertsFailed)
+                            Toggle("Filament runout", isOn: $alertsRunout)
+                            Toggle("Quiet hours (22:00–07:00)", isOn: $quietHours)
                         }
                     }
                 }

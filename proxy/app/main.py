@@ -400,6 +400,16 @@ async def transform_model(file: UploadFile = File(...), edits: str = Form(...)):
         raise HTTPException(422, str(e)) from e
 
 
+@app.post("/api/models/project", dependencies=[Depends(auth)])
+async def edit_project(file: UploadFile = File(...), operation: str = Form(...), plate: int = Form(1),
+                       source: int = Form(1), object_id: int = Form(0), name: str = Form("")):
+    data = await _upload(file)
+    try:
+        return Response(mesh.project(data, file.filename or "", operation, plate, source, object_id, name), media_type="application/octet-stream")
+    except (ValueError, KeyError, zipfile.BadZipFile, ET.ParseError) as e:
+        raise HTTPException(422, str(e)) from e
+
+
 @app.post("/api/models/compare", dependencies=[Depends(auth)])
 async def compare_models(left: UploadFile = File(...), right: UploadFile = File(...),
                          left_plate: int = Query(1, ge=1, le=36), right_plate: int = Query(1, ge=1, le=36)):

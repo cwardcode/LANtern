@@ -34,6 +34,16 @@ struct AMSView: View {
                                 Text("This AMS type cannot yet be controlled or mapped for printing in LANtern.")
                                     .font(.footnote).foregroundStyle(.orange)
                             }
+                            if let hardware = store.status.amsHardware[unit.id] {
+                                Text("Hardware: \(hardware)").font(.caption)
+                            }
+                            if let remaining = store.status.drying[unit.id] {
+                                Text("Drying remaining: \(remaining) min").font(.caption)
+                            }
+                            if unit.id == 128 || unit.id == 129 {
+                                Text("AMS drying commands are disabled until verified on this unit. Use the printer screen.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
                                 ForEach(unit.trays) { slot($0) }
                             }
@@ -83,6 +93,7 @@ struct AMSView: View {
             VStack(spacing: 6) {
                 SpoolView(colorHex: t.colorHex, empty: t.type.isEmpty).frame(height: 54)
                 Text(t.type.isEmpty ? "Empty" : t.type).font(.caption.weight(.semibold)).foregroundStyle(.primary)
+                if let k = t.kValue { Text("K \(k, specifier: "%.3f")").font(.caption2) }
                 if t.remain >= 0 && !t.type.isEmpty {
                     ProgressView(value: Double(t.remain), total: 100).tint(Color(hex: t.colorHex))
                 }

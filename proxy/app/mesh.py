@@ -275,3 +275,92 @@ def transform(data, filename, edits):
             out.writestr(item, content)
         if remaining: raise ValueError("Object was not found.")
     return output.getvalue()
+
+
+def _project_root(z):
+    name = "Metadata/model_settings.config"
+    return ET.fromstring(z.read(name)) if name in z.namelist() else ET.Element("config")
+
+
+def project(data, filename, operation, plate=1, source=1, object_id=0, name=""):
+    if filename.lower().endswith(".stl"): data = _wrap(_stl(data))
+    source_data, output = io.BytesIO(data), io.BytesIO()
+    with zipfile.ZipFile(source_data) as z, zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as out:
+        if any(n.endswith(".gcode") for n in z.namelist()): raise ValueError("Cannot edit a sliced file.")
+        root = _project_root(z)
+        if not children(root, "plate") and operation in ("add", "rename", "delete", "move"):
+            first = _element(root, "plate")
+            _element(first, "metadata", key="plater_id", value="1")
+            _element(first, "metadata", key="plater_name", value="Plate 1")
+            for item in z.infolist():
+                if item.filename.lower().endswith(".model"):
+                    model = ET.fromstring(z.read(item))
+                    for resources in children(model, "resources"):
+                        for obj in children(resources, "object"):
+                            if not children(obj, "mesh"): continue
+                            oid = obj.get("id")
+                            if oid:
+                                if not any(o.get("id") == oid for o in children(root, "object")):
+                                    o = _element(root, "object", id=oid)
+                                    _element(o, "metadata", key="name", value=obj.get("name") or f"Object {oid}")
+                                inst = _element(first, "model_instance")
+                                _element(inst, "metadata", key="object_id", value=oid)
+        if operation not in ("add", "delete", "rename", "move", "delete_object"):
+            raise ValueError("Unsupported project operation.")
+        if operation == "delete_object":
+            for item in z.infolist():
+                content = z.read(item)
+                if item.filename == "Metadata/model_settings.config": continue
+                if item.filename.lower().endswith(".model"):
+                    model = ET.fromstring(content)
+                    for resources in children(model, "resources"):
+                        for obj in children(resources, "object"):
+                            if obj.get("id") == str(object_id): resources.remove(obj)
+                    for build in children(model, "build"):
+                        for obj in children(build, "item"):
+                            if obj.get("objectid") == str(object_id): build.remove(obj)
+                    content = ET.tostring(model, encoding="utf-8", xml_declaration=True)
+                out.writestr(item, content)
+            for p in children(root, "plate"):
+                for instance in children(p, "model_instance"):
+                    if any(m.get("key") == "object_id" and m.get("value") == str(object_id) for m in children(instance, "metadata")):
+                        p.remove(instance)
+            for obj in children(root, "object"):
+                if obj.get("id") == str(object_id): root.remove(obj)
+        else:
+            for item in z.infolist():
+                if item.filename != "Metadata/model_settings.config": out.writestr(item, z.read(item))
+            plates = children(root, "plate")
+            def index(p):
+                return next((int(m.get("value", "0")) for m in children(p, "metadata") if m.get("key") == "plater_id"), 0)
+            selected = next((p for p in plates if index(p) == plate), None)
+            if operation == "add":
+                if selected: raise ValueError("That plate already exists.")
+                selected = _element(root, "plate")
+                _element(selected, "metadata", key="plater_id", value=plate)
+                _element(selected, "metadata", key="plater_name", value=name or f"Plate {plate}")
+                for obj in children(root, "object"):
+                    if not any(any(m.get("key") == "object_id" and m.get("value") == obj.get("id") for m in children(i, "metadata"))
+                               for p in plates for i in children(p, "model_instance")):
+                        inst = _element(selected, "model_instance")
+                        _element(inst, "metadata", key="object_id", value=obj.get("id"))
+            elif operation == "rename":
+                if selected is None: raise ValueError("Plate not found.")
+                for m in children(selected, "metadata"):
+                    if m.get("key") == "plater_name": m.set("value", name); break
+                else: _element(selected, "metadata", key="plater_name", value=name)
+            elif operation == "delete":
+                if selected is None or len(plates) <= 1: raise ValueError("Cannot delete the only plate.")
+                root.remove(selected)
+            elif operation == "move":
+                if selected is None: raise ValueError("Destination plate not found.")
+                origin = next((p for p in plates if index(p) == source), None)
+                if origin is None: raise ValueError("Source plate not found.")
+                if origin is selected: return data
+                for inst in children(origin, "model_instance"):
+                    if any(m.get("key") == "object_id" and m.get("value") == str(object_id) for m in children(inst, "metadata")):
+                        origin.remove(inst); selected.append(inst); break
+                else: raise ValueError("Object not found on source plate.")
+        config_name = "Metadata/model_settings.config"
+        out.writestr(config_name, ET.tostring(root, encoding="utf-8", xml_declaration=True))
+    return output.getvalue()

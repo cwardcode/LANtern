@@ -86,10 +86,11 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
         if status.command == "project_file", let sequenceID, status.sequenceID == sequenceID, let result = status.commandResult {
             if ["SUCCESS", "OK", "0"].contains(result.uppercased()) {
                 if state == .submitted { state = .accepted }
-            } else if ["FAIL", "FAILED", "ERROR"].contains(result.uppercased()) {
+            } else if ["FAIL", "FAILED", "ERROR"].contains(result.uppercased()) || Int(result).map({ $0 != 0 }) == true {
                 state = .rejected; reason = status.commandReason; ended = now
             }
         }
+        if state == .rejected { return }
         if status.jobName != title && !(status.jobName.isEmpty && started != nil) { return }
         switch status.gcodeState {
         case "PREPARE", "RUNNING", "PAUSE":

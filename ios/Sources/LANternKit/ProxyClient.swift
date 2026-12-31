@@ -340,6 +340,11 @@ public struct ProxyClient: Sendable {
         return try await multipart("api/models/transform", name: name, data: data, colors: String(decoding: encoded, as: UTF8.self), fieldName: "edits")
     }
 
+    public func project(name: String, data: Data, operation: String, plate: Int = 1, source: Int = 1, object: Int = 0, title: String = "") async throws -> Data {
+        try await multipart("api/models/project", name: name, data: data,
+                            fields: ["operation": operation, "plate": String(plate), "source": String(source), "object_id": String(object), "name": title])
+    }
+
     public struct GCodeComparison: Codable, Sendable {
         public struct Value: Codable, Identifiable, Sendable {
             public var id: String { key }
@@ -364,7 +369,7 @@ public struct ProxyClient: Sendable {
     }
 
     private func multipart(_ path: String, name: String, data: Data, second: (String, Data)? = nil,
-                           colors: String? = nil, query: [URLQueryItem] = [], fieldName: String = "colors") async throws -> Data {
+                           colors: String? = nil, query: [URLQueryItem] = [], fieldName: String = "colors", fields: [String: String] = [:]) async throws -> Data {
         var c = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { c.queryItems = query }
         var req = URLRequest(url: c.url!); req.httpMethod = "POST"; req.timeoutInterval = 300
@@ -383,6 +388,7 @@ public struct ProxyClient: Sendable {
         file(second == nil ? "file" : "left", name, data)
         if let second { file("right", second.0, second.1) }
         if let colors { field(fieldName, colors) }
+        for (key, value) in fields { field(key, value) }
         body.append(Data("--\(boundary)--\r\n".utf8)); req.httpBody = body
         let (reply, response) = try await URLSession.shared.data(for: req)
         if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
