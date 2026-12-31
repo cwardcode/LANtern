@@ -65,7 +65,8 @@ struct DiagnosticsView: View {
         do {
             let d = try await proxy.diagnostics(serial: serial)
             results.append("APNs: \(d.apns ? "configured" : "not configured"); \(d.sandbox ? "sandbox" : "production"); tokens start=\(d.startTokens), update=\(d.updateTokens)")
-            results.append("Proxy printer monitor: \(d.monitor ? "configured" : "not configured; set PRINTER_* on the proxy")")
+            let detail = d.monitorConnected == true ? "connected" : (d.monitorError.flatMap { $0.isEmpty ? nil : $0 } ?? "configured, waiting for printer")
+            results.append("Proxy printer monitor: \(d.monitor ? detail : "not configured; set PRINTER_* on the proxy")")
         } catch { results.append("APNs: \(safe(error))") }
     }
 

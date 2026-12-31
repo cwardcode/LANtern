@@ -96,11 +96,12 @@ def register_push(req: PushRegistration):
 
 @app.get("/api/diagnostics", dependencies=[Depends(auth)])
 def diagnostics(serial: str = ""):
+    connected = monitor.MONITORS[serial].connected if serial in monitor.MONITORS else any(w.connected for w in monitor.MONITORS.values()) if not serial else False
+    error = monitor.MONITORS[serial].error if serial in monitor.MONITORS else ""
     return {"apns": apns.enabled(), "sandbox": config.APNS_SANDBOX,
             "start_tokens": len(apns.available_tokens("start", serial)), "update_tokens": len(apns.available_tokens("update", serial)),
             "monitor": any(p["serial"] == serial for p in config.printer_configs()) if serial else bool(config.printer_configs()),
-            "monitor_connected": monitor.MONITORS.get(serial).connected if serial in monitor.MONITORS else False,
-            "monitor_error": monitor.MONITORS.get(serial).error if serial in monitor.MONITORS else ""}
+            "monitor_connected": connected, "monitor_error": error}
 
 
 @app.get("/api/printer/telemetry", dependencies=[Depends(auth)])

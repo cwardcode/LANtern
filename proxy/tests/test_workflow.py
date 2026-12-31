@@ -141,7 +141,7 @@ def test_readiness_reports_missing_slicer(tmp_path, monkeypatch):
     assert response.json()["ok"] is False and response.json()["profiles"] is True
 
 
-def test_monitor_accepts_paho_v2_reason_code():
+def test_monitor_accepts_paho_v2_reason_code(monkeypatch):
     from app import monitor
     from paho.mqtt.reasoncodes import ReasonCode
     from paho.mqtt.packettypes import PacketTypes
@@ -153,6 +153,8 @@ def test_monitor_accepts_paho_v2_reason_code():
     client = Client()
     watcher._on_connect(client, None, None, ReasonCode(PacketTypes.CONNACK, "Success"))
     assert watcher.connected and len(client.calls) == 2
+    monkeypatch.setattr(monitor, "MONITORS", {"ABC": watcher})
+    assert TestClient(app).get("/api/diagnostics").json()["monitor_connected"] is True
     watcher._on_connect(client, None, None, ReasonCode(PacketTypes.CONNACK, "Not authorized"))
     assert not watcher.connected and len(client.calls) == 2
 
