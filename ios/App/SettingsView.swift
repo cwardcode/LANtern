@@ -80,6 +80,7 @@ struct SettingsView: View {
                 Section("Support") {
                     NavigationLink("Diagnostics") { DiagnosticsView() }
                     NavigationLink("Backup & restore") { BackupView() }
+                    NavigationLink("Firmware updates") { FirmwareView() }
                     Button("Export printer setup (no credentials)") {
                         if let p = store.activePrinter {
                             var safe = p; safe.proxyURL = LANternBackup.sanitizedURL(safe.proxyURL)

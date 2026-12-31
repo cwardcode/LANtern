@@ -101,17 +101,17 @@ public struct ProxyClient: Sendable {
     }
 
     func request(_ path: String, query: [URLQueryItem] = [], method: String = "GET", body: Encodable? = nil,
-                 rawBody: Data? = nil) async throws -> Data {
-        try await requestWithResponse(path, query: query, method: method, body: body, rawBody: rawBody).0
+                 rawBody: Data? = nil, timeout: TimeInterval = 60) async throws -> Data {
+        try await requestWithResponse(path, query: query, method: method, body: body, rawBody: rawBody, timeout: timeout).0
     }
 
     private func requestWithResponse(_ path: String, query: [URLQueryItem] = [], method: String = "GET",
-                                     body: Encodable? = nil, rawBody: Data? = nil) async throws -> (Data, URLResponse) {
+                                     body: Encodable? = nil, rawBody: Data? = nil, timeout: TimeInterval = 60) async throws -> (Data, URLResponse) {
         var comps = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { comps.queryItems = query }
         var req = URLRequest(url: comps.url!)
         req.httpMethod = method
-        req.timeoutInterval = 60
+        req.timeoutInterval = timeout
         if !token.isEmpty { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -169,6 +169,23 @@ public struct ProxyClient: Sendable {
     }
 
     struct PrinterBody: Encodable { let printer_ip, access_code: String }
+
+    public struct FirmwareReleases: Decodable, Sendable {
+        public let versions: [String]
+        public let source: String
+        public let error: String?
+    }
+
+    public func firmwareReleases() async throws -> FirmwareReleases {
+        try JSONDecoder().decode(FirmwareReleases.self, from: try await request("api/firmware"))
+    }
+
+    public func stageFirmware(printerIP: String, accessCode: String, version: String) async throws -> String {
+        struct Reply: Decodable { let filename: String }
+        let d = try await request("api/firmware/stage", query: [.init(name: "version", value: version)], method: "POST",
+                                  body: PrinterBody(printer_ip: printerIP, access_code: accessCode), timeout: 600)
+        return try JSONDecoder().decode(Reply.self, from: d).filename
+    }
 
     public func manage(printerIP: String, accessCode: String, action: String, path: String, name: String = "") async throws {
         struct Body: Encodable { let printer_ip, access_code, action, path, name: String }

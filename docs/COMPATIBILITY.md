@@ -8,7 +8,8 @@ LANtern is designed for Bambu printers in **LAN-only mode with Developer Mode on
 | X1C physical iPhone printing | Confirmed by the owner |
 | Printer options, AMS load/unload/edit, external spool | Implemented; not independently verified |
 | AMS-HT / AMS 2 Pro drying | Experimental; gated on reported firmware capability and explicit confirmation; no physical unit tested |
-| Firmware flashing | Not implemented |
+| Firmware staging | Official X1 offline package can be staged unchanged to the SD card; touchscreen starts installation |
+| MQTT firmware update | Experimental, shown below 01.08.05.00 only; documented for Chinese region-locked X1 models, not global/US |
 | Second physical printer / fleet APNs | Not verified; token isolation and configuration are tested |
 | Slicing and 3D editing | Tested in software; physical output depends on model and filament |
 | Marketplace downloads | Provider-dependent; Cults3D has no download API; some sites require browser login |

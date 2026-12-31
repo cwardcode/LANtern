@@ -18,6 +18,12 @@ public enum PrinterCommand {
     public static func resume() -> [String: Any] { print("resume", ["param": ""]) }
     public static func stop() -> [String: Any] { print("stop", ["param": ""]) }
 
+    public static func firmwareMQTT(sequence: String = "0") -> [String: Any] {
+        ["user_id": "0", "upgrade": ["sequence_id": sequence, "command": "upgrade_history", "src_id": 2,
+          "firmware_optional": ["firmware": ["version": Firmware.mqttLast, "url": Firmware.mqttURL,
+                                             "force_update": false, "description": "", "status": "release"], "ams": []]]]
+    }
+
     /// Stop printing individual objects; `ids` are the slicer's label IDs.
     public static func skipObjects(_ ids: [Int]) -> [String: Any] { print("skip_objects", ["obj_list": ids]) }
 

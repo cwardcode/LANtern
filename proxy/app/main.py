@@ -5,6 +5,7 @@ import io
 import itertools
 import json
 import logging
+import httpx
 import re
 import shutil
 import tempfile
@@ -17,7 +18,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from . import apns, config, hms, jobs, mesh, monitor, printer_ftp, profiles, slicer, threemf
+from . import apns, config, firmware, hms, jobs, mesh, monitor, printer_ftp, profiles, slicer, threemf
 from .providers import all_providers
 from .providers.base import ProviderUnsupported
 
@@ -243,6 +244,31 @@ class PrinterOperation(PrinterRef):
     action: str
     path: str
     name: str = ""
+
+
+@app.get("/api/firmware", dependencies=[Depends(auth)])
+async def firmware_releases():
+    return await firmware.releases()
+
+
+@app.post("/api/firmware/stage", dependencies=[Depends(auth)])
+async def stage_firmware(req: PrinterRef, version: str):
+    releases = await firmware.releases()
+    url = releases["urls"].get(version)
+    if not url: raise HTTPException(404, "This version has no official offline package.")
+    name = url.rsplit("/", 1)[-1]
+    path = firmware.package_path(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        local = Path(tmp) / name
+        try:
+            await firmware.download(url, local)
+            await asyncio.to_thread(printer_ftp.upload, req.printer_ip, req.access_code, local, name)
+        except (ValueError, httpx.HTTPError) as e:
+            raise HTTPException(502, str(e)) from e
+        except Exception as e:
+            raise HTTPException(502, f"Firmware upload failed: {e}") from e
+    return {"filename": name, "version": version}
 
 
 @app.post("/api/printer/manage", dependencies=[Depends(auth)])

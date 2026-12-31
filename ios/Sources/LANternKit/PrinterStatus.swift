@@ -75,6 +75,8 @@ public struct PrinterStatus: Equatable, Sendable {
     public var drying: [Int: Int] = [:]
     public var remoteDrying = false
     public var dryingReasons: [Int: [Int]] = [:]
+    public var upgradeStatus = ""
+    public var upgradeProgress = 0
 
     public var autoRecovery: Bool? { flag(0x10) }
     public var amsRemainEstimate: Bool? { flag(0x80) }
@@ -132,6 +134,10 @@ public struct PrinterStatus: Equatable, Sendable {
         if let v = p["result"] { commandResult = "\(v)" } else { commandResult = nil }
         commandReason = p["reason"] as? String ?? p["msg"] as? String
         if let v = Self.int(p["print_error"]) { printError = v }
+        if let upgrade = p["upgrade_state"] as? [String: Any] {
+            if let value = upgrade["status"] as? String { upgradeStatus = value }
+            if let value = Self.int(upgrade["progress"]) { upgradeProgress = value }
+        }
         if let v = p["gcode_state"] as? String { gcodeState = v }
         if let flags = p["fun2"] as? String, let value = Int(flags, radix: 16) { remoteDrying = value & (1 << 5) != 0 }
         if let v = p["version"] as? String { firmware = v }

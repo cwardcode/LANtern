@@ -82,4 +82,16 @@ final class FleetTests: XCTestCase {
         XCTAssertEqual(cmd?["duration"] as? Int, 2)
         XCTAssertEqual(cmd?["temp"] as? Int, 45)
     }
+
+    func testFirmwareVersionGateAndMQTTCommand() {
+        XCTAssertTrue(Firmware.mqttAvailable("01.08.04.00"))
+        XCTAssertFalse(Firmware.mqttAvailable("01.08.05.00"))
+        XCTAssertFalse(Firmware.mqttAvailable("01.12.01.00"))
+        XCTAssertFalse(Firmware.mqttAvailable(""))
+        XCTAssertTrue(Firmware.offlineAvailable("01.08.02.00"))
+        XCTAssertFalse(Firmware.offlineAvailable("01.08.01.00"))
+        let cmd = PrinterCommand.firmwareMQTT(sequence: "123")["upgrade"] as? [String: Any]
+        XCTAssertEqual(cmd?["command"] as? String, "upgrade_history")
+        XCTAssertEqual(cmd?["sequence_id"] as? String, "123")
+    }
 }
