@@ -18,6 +18,7 @@ struct PaintView: View {
     @State private var busy = false
     @State private var previous: CGPoint?
     @State private var undo: [[Int: [Int: Int]]] = []
+    @State private var support = false
 
     var current: ProxyClient.MeshObject? { objects.first { $0.id == object } ?? objects.first }
 
@@ -36,13 +37,16 @@ struct PaintView: View {
                         }
                     }.pickerStyle(.segmented)
                     HStack {
-                        ForEach(1...4, id: \.self) { i in
+                        ForEach(support ? [0, 1, 2] : [1, 2, 3, 4], id: \.self) { i in
                             Button { selected = i } label: {
                                 VStack {
-                                    Circle().fill(Color(hex: palette[i - 1])).frame(width: 28, height: 28)
+                                    Circle().fill(i == 0 ? .gray : Color(hex: palette[i - 1])).frame(width: 28, height: 28)
                                         .overlay(Circle().stroke(selected == i ? Color.accentGreen : .secondary, lineWidth: selected == i ? 3 : 1))
                                     Text("\(i)").font(.caption2)
                                 }
+                                Toggle("Paint supports instead of colours", isOn: $support)
+                                    .onChange(of: support) { selected = support ? 1 : 2; colors = [:]; undo = [] }
+                                if support { Text("0 = erase, 1 = enforce, 2 = block").font(.caption) }
                             }.buttonStyle(.plain)
                         }
                         Spacer()
@@ -53,9 +57,11 @@ struct PaintView: View {
                         }.disabled((colors[current.id] ?? [:]).isEmpty)
                         Button("Undo") { if let last = undo.popLast() { colors = last } }.disabled(undo.isEmpty)
                     }
-                    ColorPicker("Selected colour", selection: Binding(get: { Color(hex: palette[selected - 1]) },
-                                                                       set: { palette[selected - 1] = $0.hexString }),
-                                supportsOpacity: false)
+                    if !support {
+                        ColorPicker("Selected colour", selection: Binding(get: { Color(hex: palette[max(1, selected) - 1]) },
+                                                                           set: { palette[max(1, selected) - 1] = $0.hexString }),
+                                    supportsOpacity: false)
+                    }
                     GeometryReader { proxy in
                         Canvas { context, size in
                             let box = bounds(current.vertices)
@@ -123,9 +129,9 @@ struct PaintView: View {
             let scoped = file.startAccessingSecurityScopedResource()
             defer { if scoped { file.stopAccessingSecurityScopedResource() } }
             let output = try await proxy.paint(name: data == nil ? file.lastPathComponent : "painted.3mf", data: try data ?? Data(contentsOf: file),
-                                             colors: colors.filter { !$0.value.isEmpty })
+                                             colors: colors.filter { !$0.value.isEmpty }, support: support)
             let count = colors.values.flatMap { $0.values }.max() ?? 1
-            onPaint(output, count); dismiss()
+            onPaint(output, support ? 1 : count); dismiss()
         } catch { self.error = error.localizedDescription }
     }
 

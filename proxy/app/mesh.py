@@ -43,7 +43,7 @@ def _mesh(element):
 
 def refine(vertices, triangles):
     """Split large, unpainted facets deterministically for a usable brush without changing the model."""
-    if not triangles or any(t.get("color", 1) != 1 or t.get("attrs", {}).get("paint_color") for t in triangles):
+    if not triangles or any(t.get("color", 1) != 1 or t.get("attrs", {}).get("paint_color") or t.get("attrs", {}).get("paint_supports") for t in triangles):
         return vertices, triangles
     if len(triangles) >= 16000:
         return vertices, triangles
@@ -170,7 +170,7 @@ def _wrap(stl):
     return out.getvalue()
 
 
-def paint(data, filename, colors):
+def paint(data, filename, colors, support=False):
     if not isinstance(colors, dict) or not colors:
         raise ValueError("Paint at least one facet before slicing.")
     if filename.lower().endswith(".stl"):
@@ -201,7 +201,7 @@ def paint(data, filename, colors):
                         groups = children(meshes[0], "triangles")
                         if not groups: raise ValueError("The selected object has no triangles.")
                         original = [t for g in groups for t in children(g, "triangle")]
-                        if any(t.get("paint_color") for t in original):
+                        if any(t.get("paint_color") or t.get("paint_supports") for t in original):
                             triangles = original
                         else:
                             vertices, refined = refine(*_mesh(meshes[0]))
@@ -218,10 +218,13 @@ def paint(data, filename, colors):
                                 tri = _element(groups[0], "triangle", **(attrs | {"v1": t["v"][0], "v2": t["v"][1], "v3": t["v"][2]}))
                                 triangles.append(tri)
                         for key, color in selected.items():
-                            if not str(key).isdigit() or int(key) >= len(triangles) or str(color) not in {"1", "2", "3", "4"}:
+                            if not str(key).isdigit() or int(key) >= len(triangles) or str(color) not in ({"0", "1", "2"} if support else {"1", "2", "3", "4"}):
                                 raise ValueError("Invalid facet or filament colour.")
                             t = triangles[int(key)]
-                            t.set("paint_color", PAINT[int(color)])
+                            if support:
+                                if int(color) == 0: t.attrib.pop("paint_supports", None)
+                                else: t.set("paint_supports", {1: "4", 2: "8"}[int(color)])
+                            else: t.set("paint_color", PAINT[int(color)])
                         if not any(tag(m) == "metadata" and m.get("name") == "Application" for m in root):
                             marker = ET.Element("metadata", {"name": "Application"})
                             marker.text = "BambuStudio-01.10.01.50"; root.insert(0, marker)

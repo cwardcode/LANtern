@@ -162,3 +162,11 @@ def test_project_plate_operations(tmp_path):
     data = mesh.project(data, "model.3mf", "delete", plate=1)
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         assert len(ET.fromstring(z.read("Metadata/model_settings.config")).findall("plate")) == 1
+
+
+def test_support_paint_preserves_color():
+    source = mesh.paint(stl(), "a.stl", {"1": {"0": 2}})
+    output = mesh.paint(source, "a.3mf", {"1": {"0": 2}}, support=True)
+    with zipfile.ZipFile(io.BytesIO(output)) as z:
+        t = ET.fromstring(z.read(mesh.MODEL)).findall(".//{*}triangle")[0]
+        assert t.get("paint_color") == "8" and t.get("paint_supports") == "8"

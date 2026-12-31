@@ -24,6 +24,10 @@ struct TransformView: View {
     var body: some View {
         NavigationStack {
             Form {
+                if let object = objects.first(where: { $0.id == selected }) {
+                    MeshPreview(object: object).frame(height: 240)
+                        .accessibilityLabel("Interactive 3D model preview")
+                }
                 Picker("Object", selection: $selected) {
                     ForEach(objects) { Text($0.name).tag($0.id) }
                 }

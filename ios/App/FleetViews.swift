@@ -23,6 +23,7 @@ struct QueueView: View {
                         Text("Plate \(item.plate) · \(store.models.contains { $0.id.uuidString == item.file } ? "Ready to review" : "Missing local file") · \(item.note.isEmpty ? "Manual start" : item.note)").font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                .accessibilityLabel("Review queued job \(item.title)")
                 .swipeActions {
                     Button("Remove", role: .destructive) { store.removeQueue(item.id) }
                 }

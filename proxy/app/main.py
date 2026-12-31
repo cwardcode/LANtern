@@ -382,10 +382,10 @@ async def model_mesh(file: UploadFile = File(...)):
 
 
 @app.post("/api/models/paint", dependencies=[Depends(auth)])
-async def paint_model(file: UploadFile = File(...), colors: str = Form(...)):
+async def paint_model(file: UploadFile = File(...), colors: str = Form(...), support: bool = Form(False)):
     data = await _upload(file)
     try:
-        return Response(mesh.paint(data, file.filename or "", json.loads(colors)), media_type="application/vnd.ms-package.3dmanufacturing-3dmodel+xml",
+        return Response(mesh.paint(data, file.filename or "", json.loads(colors), support), media_type="application/vnd.ms-package.3dmanufacturing-3dmodel+xml",
                         headers={"Content-Disposition": 'attachment; filename="painted.3mf"'})
     except (ValueError, KeyError, zipfile.BadZipFile, ET.ParseError) as e:
         raise HTTPException(422, str(e)) from e
