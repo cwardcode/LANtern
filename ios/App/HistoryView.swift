@@ -121,7 +121,7 @@ struct ReprintSheet: View {
                                 Label("Reprint", systemImage: "play.fill").frame(maxWidth: .infinity).padding(.vertical, 6)
                             }
                             .buttonStyle(.borderedProminent).tint(.accentGreen)
-                            .disabled(store.status.isPrinting || store.status.isPaused)
+                            .disabled(store.status.isPrinting || store.status.isPaused || MappingSafety.blocking(MappingSafety.issues(usage, mapping: mapping, status: store.status)))
                         }
                     }
                     if record.preset != nil {
@@ -301,7 +301,7 @@ struct ImportView: View {
                             Label("Start print", systemImage: "play.fill").frame(maxWidth: .infinity).padding(.vertical, 6)
                         }
                         .buttonStyle(.borderedProminent).tint(.accentGreen).disabled(hasDuplicateSlots)
-                            .disabled(store.status.isPrinting || store.status.isPaused)
+                            .disabled(store.status.isPrinting || store.status.isPaused || MappingSafety.blocking(MappingSafety.issues(job.filamentInfo, mapping: mapping, status: store.status)))
                     }
                 }
             }
@@ -440,6 +440,7 @@ struct ImportView: View {
 
     func start(_ job: SliceJob) async {
         guard let proxy = store.proxy, let printer = store.selectedPrinter else { return }
+        if let queued, queued.printerID != printer { status = "This queued job belongs to another printer."; return }
         let ip = store.printerIP, code = store.accessCode
         busy = true
         defer { busy = false }

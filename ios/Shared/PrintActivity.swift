@@ -11,6 +11,8 @@ struct PrintActivityAttributes: ActivityAttributes {
     }
 
     var jobName: String
+    var printerSerial: String?
+    var printerName: String?
 }
 
 /// Snapshot the app writes to the shared App Group so the home-screen widget can render it.

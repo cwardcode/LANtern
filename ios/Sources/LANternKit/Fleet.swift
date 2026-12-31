@@ -53,7 +53,9 @@ public struct PrinterSnapshot: Sendable {
     public var status = PrinterStatus()
     public var connected = false
     public var error: String?
+    public var received: Date?
     public init() {}
+    public var fresh: Bool { received.map { Date().timeIntervalSince($0) < 60 } ?? false }
 }
 
 public struct CostSettings: Codable, Equatable, Sendable {
@@ -75,4 +77,38 @@ public enum Runout {
             return $0.remain > $1.remain
         }
     }
+}
+
+        public enum MappingSafety {
+            public static func issues(_ usage: [FilamentUse], mapping: [Int], status: PrinterStatus) -> [String] {
+                let trays = status.ams.flatMap(\.trays)
+                var issues: [String] = []
+                for (i, use) in usage.enumerated() {
+                    guard mapping.indices.contains(i) else { issues.append("Filament \(i + 1): choose a slot."); continue }
+                    let slot = mapping[i]
+                    if slot == PrinterCommand.externalSpool {
+                        if let external = status.externalSpool, !external.type.isEmpty && !compatible(use.type, external.type) {
+                            issues.append("Filament \(i + 1): external spool is \(external.type), but \(use.type) is required.")
+                        } else if status.externalSpool == nil || status.externalSpool?.type.isEmpty == true {
+                            issues.append("Filament \(i + 1): external spool not reported; verify it is loaded.")
+                        }
+                        continue
+                    }
+                    guard let tray = trays.first(where: { $0.id == slot }) else { issues.append("Filament \(i + 1): selected AMS slot is unavailable."); continue }
+                    if tray.type.isEmpty { issues.append("Filament \(i + 1): selected AMS slot is empty."); continue }
+                    if !compatible(use.type, tray.type) { issues.append("Filament \(i + 1): \(tray.type) is loaded, but \(use.type) is required."); continue }
+                    if tray.remain == 0 { issues.append("Filament \(i + 1): selected AMS slot reports 0% remaining.") }
+                    else if tray.remain > 0 && tray.remain <= 15 { issues.append("Filament \(i + 1): selected AMS slot is low (\(tray.remain)%).") }
+                }
+                return issues
+            }
+
+            public static func compatible(_ a: String, _ b: String) -> Bool {
+                let x = a.uppercased(), y = b.uppercased()
+                return x == y || x.split(separator: "-").first == y.split(separator: "-").first && !x.isEmpty
+            }
+
+            public static func blocking(_ issues: [String]) -> Bool {
+                issues.contains { $0.contains("choose a slot") || $0.contains("unavailable") || $0.contains("empty") || $0.contains("required") || $0.contains("0%") }
+            }
 }

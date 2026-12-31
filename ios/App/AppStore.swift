@@ -47,7 +47,7 @@ final class AppStore: ObservableObject {
 
     private var clients: [UUID: CocoaMQTT] = [:]
     private let liveActivity = LiveActivityManager()
-    private var warnedLowSlots = Set<Int>()
+    private var warnedLowSlots: [UUID: Set<Int>] = [:]
     private var warnedRunout = Set<UUID>()
     private var fleetFile: URL { Self.docs.appendingPathComponent("fleet.json") }
     private var queueFile: URL { Self.docs.appendingPathComponent("queue.json") }
@@ -59,6 +59,12 @@ final class AppStore: ObservableObject {
     var activePrinter: PrinterProfile? { printers.first { $0.id == selectedPrinter } }
     var history: [PrintRecord] { library.history.filter { $0.printerID == selectedPrinter || $0.printerID == nil && selectedPrinter == printers.first?.id } }
     var activeQueue: [QueueItem] { queue.filter { $0.printerID == selectedPrinter } }
+    func health(_ id: UUID) -> String {
+        guard let s = snapshots[id] else { return "Offline" }
+        if !s.connected { return "Offline" }
+        if !s.fresh { return s.received == nil ? "Waiting" : "Stale" }
+        return s.status.gcodeState
+    }
     var scopedInventory: Inventory {
         var scoped = inventory
         scoped.spools = scoped.spools.filter { $0.printerID == selectedPrinter || $0.printerID == nil && selectedPrinter == printers.first?.id }
@@ -89,8 +95,17 @@ final class AppStore: ObservableObject {
         if let id = selectedPrinter, let data = UserDefaults.standard.data(forKey: "lastSlice.\(id.uuidString)") ?? (id == printers.first?.id ? UserDefaults.standard.data(forKey: "lastSlice") : nil) {
             lastSlice = try? JSONDecoder().decode(SliceJob.self, from: data)
         }
-        liveActivity.register = { [weak self] kind, token in
-            _ = try? await self?.proxy?.registerPush(kind: kind, token: token)
+        liveActivity.register = { [weak self] kind, token, serial in
+            guard let self else { return }
+            if kind == "start" {
+                for printer in self.printers where !printer.serial.isEmpty {
+                    let proxy = self.proxy(for: printer)
+                    _ = try? await proxy?.registerPush(kind: kind, token: token, serial: printer.serial)
+                }
+            } else {
+                let printer = self.printers.first { $0.serial == serial } ?? (serial == nil ? self.activePrinter : nil)
+                if let printer { _ = try? await self.proxy(for: printer)?.registerPush(kind: kind, token: token, serial: printer.serial) }
+            }
         }
         liveActivity.observe()
         Task { [weak self] in
@@ -124,7 +139,7 @@ final class AppStore: ObservableObject {
             accessCode = Keychain.get("accessCode.\(printer.id.uuidString)") ?? (printers.count == 1 ? Keychain.get("accessCode") ?? "" : "")
             proxyToken = Keychain.get("proxyToken.\(printer.id.uuidString)") ?? (printers.count == 1 ? Keychain.get("proxyToken") ?? "" : "")
             let snapshot = snapshots[printer.id] ?? PrinterSnapshot()
-            status = snapshot.status; connected = snapshot.connected; hasPrinterStatus = snapshot.connected; lastError = snapshot.error
+            status = snapshot.status; connected = snapshot.connected; hasPrinterStatus = snapshot.connected && snapshot.fresh; lastError = snapshot.error
             if let data = UserDefaults.standard.data(forKey: "lastSlice.\(printer.id.uuidString)") { lastSlice = try? JSONDecoder().decode(SliceJob.self, from: data) }
             else { lastSlice = nil }
             if !printer.serial.isEmpty { clients[printer.id]?.subscribe("device/\(printer.serial)/report") }
@@ -136,6 +151,37 @@ final class AppStore: ObservableObject {
         func saveModels() { JSONFile<[LocalModel]>(modelFile).save(models) }
         func saveMaintenance() { JSONFile<[Maintenance]>(maintenanceFile).save(maintenance) }
         func saveCosts() { JSONFile<CostSettings>(costsFile).save(costs) }
+
+        func backup() throws -> Data {
+            var safe = printers
+            for i in safe.indices { safe[i].proxyURL = LANternBackup.sanitizedURL(safe[i].proxyURL) }
+            let files = try models.map { LANternBackup.ModelFile(name: $0.file, data: try Data(contentsOf: modelURL($0))) }
+            let data = LANternBackup(printers: safe, selectedPrinter: selectedPrinter, presets: presets, queue: queue,
+                                     models: models, files: files, maintenance: maintenance, costs: costs, inventory: inventory)
+            return try JSONEncoder().encode(data)
+        }
+
+        func restore(_ data: Data) throws {
+            let backup = try JSONDecoder().decode(LANternBackup.self, from: data)
+            try backup.validate()
+            let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: temp) }
+            for file in backup.files { try file.data.write(to: temp.appendingPathComponent(file.name), options: .atomic) }
+            for c in clients.values { c.disconnect() }
+            clients.removeAll(); snapshots.removeAll()
+            try FileManager.default.createDirectory(at: localModelsDir, withIntermediateDirectories: true)
+            for file in backup.files {
+                let dest = localModelsDir.appendingPathComponent(file.name)
+                if FileManager.default.fileExists(atPath: dest.path) { try FileManager.default.removeItem(at: dest) }
+                try FileManager.default.copyItem(at: temp.appendingPathComponent(file.name), to: dest)
+            }
+            printers = backup.printers; selectedPrinter = backup.selectedPrinter ?? printers.first?.id
+            presets = backup.presets; queue = backup.queue; models = backup.models
+            maintenance = backup.maintenance; costs = backup.costs; inventory = backup.inventory
+            saveQueue(); saveModels(); saveMaintenance(); saveCosts(); persistFleet()
+            if let p = activePrinter { select(p, connectNow: false) }
+        }
 
         func assignSpool(_ id: UUID, slot: Int?) {
             if let slot, let printer = selectedPrinter {
@@ -174,6 +220,7 @@ final class AppStore: ObservableObject {
         func removeModel(_ model: LocalModel) {
             try? FileManager.default.removeItem(at: modelURL(model))
             models.removeAll { $0.id == model.id }; saveModels()
+            queue.removeAll { $0.file == model.id.uuidString }; saveQueue()
         }
     func rememberSlice(_ job: SliceJob) {
         lastSlice = job
@@ -195,6 +242,11 @@ final class AppStore: ObservableObject {
 
     var proxy: ProxyClient? {
         URL(string: proxyURL).map { ProxyClient(baseURL: $0, token: proxyToken) }
+    }
+
+    func proxy(for printer: PrinterProfile) -> ProxyClient? {
+        let token = Keychain.get("proxyToken.\(printer.id.uuidString)") ?? (printer.id == printers.first?.id ? Keychain.get("proxyToken") ?? "" : "")
+        return URL(string: printer.proxyURL).map { ProxyClient(baseURL: $0, token: token) }
     }
 
     func saveSettings() {
@@ -274,10 +326,12 @@ final class AppStore: ObservableObject {
                 if let p = obj["print"] as? [String: Any], p["gcode_state"] is String {
                     if self.selectedPrinter == id { self.hasPrinterStatus = true }
                 }
-                if self.selectedPrinter == id { self.notifyIfNeeded(from: before, to: state.gcodeState) }
+                self.notifyIfNeeded(from: before, to: state.gcodeState, printer: id, state: state)
                 // Until the first full report the state is a placeholder that would end a push-started activity.
-                if self.selectedPrinter == id, self.hasPrinterStatus { self.liveActivity.update(state) }
-                if self.selectedPrinter == id { self.warnLowFilament() }
+                if self.selectedPrinter == id, self.hasPrinterStatus, let p = self.printers.first(where: { $0.id == id }) {
+                    self.liveActivity.update(state, serial: p.serial, name: p.display)
+                }
+                self.warnLowFilament(printer: id, state: state)
                 if let profile = self.printers.first(where: { $0.id == id }), state.isPaused && state.stage == 6, !self.warnedRunout.contains(id) {
                     self.warnedRunout.insert(id)
                     self.notify("Filament ran out · \(profile.display)", "Check the AMS and printer screen before resuming.")
@@ -296,7 +350,7 @@ final class AppStore: ObservableObject {
 
     private func setSnapshot(_ id: UUID, status: PrinterStatus? = nil, connected: Bool? = nil, error: String? = nil) {
         var snapshot = snapshots[id] ?? PrinterSnapshot()
-        if let status { snapshot.status = status }
+        if let status { snapshot.status = status; snapshot.received = Date() }
         if let connected { snapshot.connected = connected }
         if let error { snapshot.error = error } else if connected == true { snapshot.error = nil }
         snapshots[id] = snapshot
@@ -316,13 +370,17 @@ final class AppStore: ObservableObject {
     }
 
     /// Warn once per slot when AMS reports low filament, and when a tracked spool drops below its threshold.
-    private func warnLowFilament() {
-        let trays = status.lowTrays().filter(\.supportsLegacyMapping)
+    private func warnLowFilament(printer: UUID? = nil, state: PrinterStatus? = nil) {
+        let printer = printer ?? selectedPrinter
+        guard let printer else { return }
+        let state = state ?? status
+        let trays = state.lowTrays().filter(\.supportsLegacyMapping)
         let low = Set(trays.map(\.id))
-        for t in trays where !warnedLowSlots.contains(t.id) {
-            notify("Filament running low", "AMS \(t.amsId + 1) slot \(t.trayId + 1) (\(t.type)) is at \(t.remain)%.")
+        let previous = warnedLowSlots[printer] ?? []
+        for t in trays where !previous.contains(t.id) {
+            notify("Filament running low · \(printers.first { $0.id == printer }?.display ?? "Printer")", "AMS \(t.amsId + 1) slot \(t.trayId + 1) (\(t.type)) is at \(t.remain)%.")
         }
-        warnedLowSlots = low
+        warnedLowSlots[printer] = low
     }
 
     /// Records a submitted attempt; only confirmed progress deducts usage.
@@ -384,17 +442,19 @@ final class AppStore: ObservableObject {
         library.update(record)
     }
 
-    private func notifyIfNeeded(from old: String, to new: String) {
+    private func notifyIfNeeded(from old: String, to new: String, printer: UUID? = nil, state: PrinterStatus? = nil) {
         guard old != new else { return }
+        let state = state ?? status
         let text: (String, String)?
         switch (old, new) {
-        case ("RUNNING", "FINISH"): text = ("Print finished", status.jobName)
-        case (_, "FAILED"): text = ("Print failed", status.jobName)
+        case ("RUNNING", "FINISH"): text = ("Print finished", state.jobName)
+        case (_, "FAILED"): text = ("Print failed", state.jobName)
         case ("RUNNING", "PAUSE"): text = ("Print paused", "Your printer needs attention.")
         default: text = nil
         }
         guard let (title, body) = text else { return }
-        notify(title, body)
+        let name = printers.first { $0.id == (printer ?? selectedPrinter) }?.display ?? "Printer"
+        notify("\(title) · \(name)", body)
     }
 
     @discardableResult

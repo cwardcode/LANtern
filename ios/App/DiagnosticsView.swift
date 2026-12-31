@@ -1,0 +1,62 @@
+import LANternKit
+import SwiftUI
+
+struct DiagnosticsView: View {
+    @EnvironmentObject var store: AppStore
+    @State private var results: [String] = []
+    @State private var busy = false
+
+    var body: some View {
+        Form {
+            Section("Read-only checks") {
+                Text("Checks proxy reachability and authentication, printer MQTT, SD card, camera, and APNs setup. No print or motion commands are sent.")
+                Button("Run checks") { Task { await run() } }.disabled(busy)
+                if busy { ProgressView() }
+            }
+            if !results.isEmpty {
+                Section("Results") {
+                    ForEach(results, id: \.self) { Text($0).font(.footnote) }
+                    Button("Copy diagnostics") { UIPasteboard.general.string = results.joined(separator: "\n") }
+                }
+            }
+        }.navigationTitle("Diagnostics")
+    }
+
+    func run() async {
+        busy = true; results = []; defer { busy = false }
+        let printer = store.activePrinter?.display ?? "Printer"
+        let proxy = store.proxy
+        let ip = store.printerIP, code = store.accessCode, serial = store.serial
+        results.append("LANtern diagnostics · \(printer)")
+        guard let proxy else { results.append("Proxy: no valid URL; set it in Settings."); return }
+        do {
+            results.append("Proxy: \(try await proxy.health() ? "reachable" : "unhealthy")")
+        } catch { results.append("Proxy: \(safe(error))") }
+        do {
+            _ = try await proxy.profiles()
+            results.append("Proxy authentication: OK")
+        } catch { results.append("Proxy authentication: \(safe(error))") }
+        let snapshot = store.selectedPrinter.flatMap { store.snapshots[$0] }
+        if snapshot?.connected == true && snapshot?.fresh == true { results.append("Printer MQTT: connected, recent status") }
+        else if snapshot?.connected == true { results.append("Printer MQTT: connected, but status is stale; check printer reports") }
+        else { results.append("Printer MQTT: offline; check IP, access code and LAN-only/Developer Mode") }
+        do {
+            _ = try await proxy.printerFiles(printerIP: ip, accessCode: code)
+            results.append("SD card: reachable")
+        } catch { results.append("SD card: \(safe(error))") }
+        do {
+            results.append("Camera: \(try await proxy.cameraCheck(printerIP: ip, accessCode: code) ? "first frame received" : "no frame")")
+        } catch { results.append("Camera: \(safe(error))") }
+        do {
+            let d = try await proxy.diagnostics(serial: serial)
+            results.append("APNs: \(d.apns ? "configured" : "not configured"); \(d.sandbox ? "sandbox" : "production"); tokens start=\(d.startTokens), update=\(d.updateTokens)")
+            results.append("Proxy printer monitor: \(d.monitor ? "configured" : "not configured; set PRINTER_* on the proxy")")
+        } catch { results.append("APNs: \(safe(error))") }
+    }
+
+    func safe(_ error: Error) -> String {
+        var s = error.localizedDescription
+        for secret in [store.accessCode, store.proxyToken] where !secret.isEmpty { s = s.replacingOccurrences(of: secret, with: "[redacted]") }
+        return s
+    }
+}

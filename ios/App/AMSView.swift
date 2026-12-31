@@ -45,6 +45,12 @@ struct AMSView: View {
                         }
                     }
                     InventoryCard()
+                    if let active = store.status.ams.flatMap(\.trays).first(where: { $0.id == store.status.activeTray }) {
+                        Label("Active: AMS \(active.amsId + 1) slot \(active.trayId + 1) · \(active.type)", systemImage: "checkmark.circle")
+                            .font(.footnote).foregroundStyle(Color.accentGreen)
+                    } else if store.status.activeTray == 254, let ext = store.status.externalSpool {
+                        Label("Active: external spool · \(ext.type)", systemImage: "checkmark.circle").font(.footnote)
+                    }
                     if let active = store.status.ams.flatMap(\.trays).first(where: { $0.id == store.status.activeTray }),
                        active.remain >= 0 && active.remain <= 15 {
                         Card(title: "Low filament", icon: "exclamationmark.triangle") {

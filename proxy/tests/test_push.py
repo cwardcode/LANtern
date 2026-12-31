@@ -58,3 +58,15 @@ def test_snapshot_is_attached_to_ntfy(monkeypatch):
     monkeypatch.setattr(monitor.httpx, "put", lambda url, **k: calls.append(k) or Reply())
     monitor.Notifier(lambda: b"jpeg").send("Print finished", "Cube")
     assert calls[0]["content"] == b"jpeg" and calls[0]["params"]["title"] == "Print finished"
+
+
+def test_tokens_are_isolated_per_printer(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    a, b = "ab" * 32, "cd" * 32
+    apns.register("update", a, "A")
+    apns.register("update", b, "B")
+    assert apns.tokens("update", "A") == [a]
+    assert apns.tokens("update", "B") == [b]
+    apns.forget("update", serial="A")
+    assert apns.tokens("update", "A") == [] and apns.tokens("update", "B") == [b]
+    assert apns.payload("start", {"printer_serial": "B", "printer_name": "Second"})["aps"]["attributes"]["printerSerial"] == "B"

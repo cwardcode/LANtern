@@ -121,7 +121,7 @@ class Monitor:
         self.ip, self.serial, self.code = ip, serial, code
         self.name, self.push = name, push
         self.notifier = notifier or Notifier(lambda: snapshot(ip, code))
-        self.pusher = apns.LiveActivityPusher()
+        self.pusher = apns.LiveActivityPusher(serial=serial, name=name)
         self.state: dict = {}
         self.ha: mqtt.Client | None = None
         self.client: mqtt.Client | None = None

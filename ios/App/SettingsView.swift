@@ -31,7 +31,7 @@ struct SettingsView: View {
                     HStack {
                         Image(systemName: store.connected ? "checkmark.circle.fill" : "circle.dashed")
                             .foregroundStyle(store.connected ? Color.accentGreen : .secondary)
-                        Text(store.connected ? "Connected to printer" : "Not connected")
+                        Text(store.selectedPrinter.map { store.health($0) } ?? "Not connected")
                     }
                 }
                 Section {
@@ -69,6 +69,10 @@ struct SettingsView: View {
                     Button("Save costs") { store.saveCosts() }
                 }
                 Section("Printer care") { NavigationLink("Maintenance reminders") { MaintenanceView() } }
+                Section("Support") {
+                    NavigationLink("Diagnostics") { DiagnosticsView() }
+                    NavigationLink("Backup & restore") { BackupView() }
+                }
                 Section {
                     Toggle("Show adult (NSFW) models", isOn: $store.showNSFW)
                 } header: { Text("Models") } footer: {

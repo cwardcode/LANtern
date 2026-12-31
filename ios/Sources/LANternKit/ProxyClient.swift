@@ -176,6 +176,32 @@ public struct ProxyClient: Sendable {
         return try JSONDecoder().decode([PrinterFile].self, from: d)
     }
 
+    public struct Diagnostics: Decodable, Sendable {
+        public let apns, sandbox, monitor: Bool
+        public let startTokens, updateTokens: Int
+        enum CodingKeys: String, CodingKey { case apns, sandbox, monitor, startTokens = "start_tokens", updateTokens = "update_tokens" }
+    }
+
+    public func health() async throws -> Bool {
+        let (data, response) = try await URLSession.shared.data(from: baseURL.appendingPathComponent("health"))
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return false }
+        struct Reply: Decodable { let ok: Bool }
+        return try JSONDecoder().decode(Reply.self, from: data).ok
+    }
+
+    public func diagnostics(serial: String) async throws -> Diagnostics {
+        try JSONDecoder().decode(Diagnostics.self, from: try await request("api/diagnostics",
+                                                                          query: [.init(name: "serial", value: serial)]))
+    }
+
+    public func cameraCheck(printerIP: String, accessCode: String) async throws -> Bool {
+        guard let url = cameraURL(printerIP: printerIP, accessCode: accessCode) else { return false }
+        let (bytes, response) = try await URLSession.shared.bytes(for: URLRequest(url: url, timeoutInterval: 25))
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return false }
+        var iterator = bytes.makeAsyncIterator()
+        return try await iterator.next() != nil
+    }
+
     public func files(provider: String, modelId: String) async throws -> [ModelFile] {
         let d = try await request("api/models/\(provider)/\(modelId)/files")
         return try JSONDecoder().decode([ModelFile].self, from: d)
@@ -400,9 +426,9 @@ public struct ProxyClient: Sendable {
     /// Give the proxy a Live Activity push token ("start" or "update").
     /// Returns false when the proxy has no APNs key, so it can't send updates yet.
     @discardableResult
-    public func registerPush(kind: String, token: String) async throws -> Bool {
+    public func registerPush(kind: String, token: String, serial: String = "") async throws -> Bool {
         struct Reply: Decodable { let enabled: Bool }
-        let d = try await request("api/push/register", method: "POST", body: ["kind": kind, "token": token])
+        let d = try await request("api/push/register", method: "POST", body: ["kind": kind, "token": token, "serial": serial])
         return try JSONDecoder().decode(Reply.self, from: d).enabled
     }
 

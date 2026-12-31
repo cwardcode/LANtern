@@ -26,8 +26,8 @@ CAMERA_START_TIMEOUT = 20
 
 @contextlib.asynccontextmanager
 async def lifespan(_app):
-    for index, p in enumerate(config.printer_configs()):
-        monitor.Monitor(p["ip"], p["serial"], p["code"], name=p.get("name", p["serial"]), push=index == 0).start()
+    for p in config.printer_configs():
+        monitor.Monitor(p["ip"], p["serial"], p["code"], name=p.get("name", p["serial"])).start()
     yield
 
 
@@ -48,15 +48,23 @@ def health():
 class PushRegistration(BaseModel):
     kind: str
     token: str
+    serial: str = ""
 
 
 @app.post("/api/push/register", dependencies=[Depends(auth)])
 def register_push(req: PushRegistration):
     try:
-        apns.register(req.kind, req.token)
+        apns.register(req.kind, req.token, req.serial)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
     return {"enabled": apns.enabled()}
+
+
+@app.get("/api/diagnostics", dependencies=[Depends(auth)])
+def diagnostics(serial: str = ""):
+    return {"apns": apns.enabled(), "sandbox": config.APNS_SANDBOX,
+            "start_tokens": len(apns.available_tokens("start", serial)), "update_tokens": len(apns.available_tokens("update", serial)),
+            "monitor": any(p["serial"] == serial for p in config.printer_configs()) if serial else bool(config.printer_configs())}
 
 
 @app.get("/api/profiles", dependencies=[Depends(auth)])

@@ -9,6 +9,7 @@ struct DashboardView: View {
     @State private var skipping = false
     @State private var retry: PrintRecord?
     @State private var usage: PrintRecord?
+    @State private var setup = false
 
     enum TempTarget: String, Identifiable {
         case nozzle, bed
@@ -29,7 +30,7 @@ struct DashboardView: View {
                                     HStack {
                                         Text(p.display)
                                         Spacer()
-                                        Text(store.snapshots[p.id]?.status.gcodeState ?? "Offline").font(.caption)
+                                        Text(store.health(p.id)).font(.caption)
                                         if p.id == store.selectedPrinter { Image(systemName: "checkmark") }
                                     }
                                 }.buttonStyle(.plain)
@@ -67,7 +68,7 @@ struct DashboardView: View {
                 .padding()
             }
             .screenBackground()
-            .navigationTitle("Printer")
+            .navigationTitle(store.activePrinter?.display ?? "Printer")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { showTools = true } label: { Image(systemName: "wrench.and.screwdriver") }
@@ -78,6 +79,7 @@ struct DashboardView: View {
             .sheet(isPresented: $skipping) { SkipObjectsSheet() }
             .sheet(item: $retry) { ReprintSheet(record: $0) }
             .sheet(item: $usage) { UsageSheet(record: $0) }
+            .sheet(isPresented: $setup) { SettingsView() }
             .task { if !store.connected { store.connect() }; store.connectAll() }
             .confirmationDialog("Stop this print?", isPresented: $confirmStop, titleVisibility: .visible) {
                 Button("Stop print", role: .destructive) { store.send(PrinterCommand.stop()) }
@@ -88,6 +90,8 @@ struct DashboardView: View {
 
     var stateLabel: String {
         guard store.connected else { return "Offline" }
+        if !store.hasPrinterStatus { return "Waiting" }
+        if let id = store.selectedPrinter, store.snapshots[id]?.fresh == false { return "Stale" }
         switch s.gcodeState {
         case "RUNNING": return "Printing"
         case "PAUSE": return "Paused"
@@ -119,6 +123,7 @@ struct DashboardView: View {
                 }
                 Spacer()
                 if !store.printerIP.isEmpty { Button("Retry") { store.connect() }.buttonStyle(.borderedProminent) }
+                else { Button("Set up") { setup = true }.buttonStyle(.borderedProminent) }
             }
         }
     }

@@ -30,4 +30,28 @@ final class FleetTests: XCTestCase {
         costs.filamentPerKg = 20; costs.electricityPerKWh = 0.3; costs.watts = 200
         XCTAssertEqual(costs.estimate(grams: 100, seconds: 3600), 2.06, accuracy: 0.001)
     }
+
+    func testBackupSanitizesURLAndValidatesFiles() throws {
+        let p = PrinterProfile(name: "P", ip: "192.168.1.8", proxyURL: "http://user:pass@host:8787?token=secret")
+        XCTAssertEqual(LANternBackup.sanitizedURL(p.proxyURL), "http://host:8787")
+        let model = LocalModel(name: "Cube", file: "cube.stl")
+        let backup = LANternBackup(printers: [p], selectedPrinter: p.id, presets: [], queue: [], models: [model],
+                                   files: [.init(name: "cube.stl", data: Data("solid".utf8))], maintenance: [], costs: CostSettings(), inventory: Inventory())
+        XCTAssertNoThrow(try backup.validate())
+        let decoded = try JSONDecoder().decode(LANternBackup.self, from: JSONEncoder().encode(backup))
+        XCTAssertEqual(decoded.files.first?.data, Data("solid".utf8))
+    }
+
+    func testMappingBlocksEmptyMissingAndIncompatible() {
+        var status = PrinterStatus()
+        status.ams = [AMSUnit(id: 0, humidity: 0, humidityPercent: nil, temperature: nil, trays: [
+            AMSTray(id: 0, amsId: 0, trayId: 0, type: "PLA", colorHex: "FFFFFF", remain: 0, infoIdx: "", tempMin: 0, tempMax: 0),
+            AMSTray(id: 1, amsId: 0, trayId: 1, type: "PETG", colorHex: "FFFFFF", remain: 80, infoIdx: "", tempMin: 0, tempMax: 0),
+        ])]
+        let use = FilamentUse(id: 1, type: "PLA", color: "FFFFFF", usedG: 10)
+        XCTAssertTrue(MappingSafety.blocking(MappingSafety.issues([use], mapping: [0], status: status)))
+        XCTAssertTrue(MappingSafety.blocking(MappingSafety.issues([use], mapping: [1], status: status)))
+        XCTAssertTrue(MappingSafety.blocking(MappingSafety.issues([use], mapping: [2], status: status)))
+        XCTAssertFalse(MappingSafety.blocking(MappingSafety.issues([use], mapping: [254], status: status)))
+    }
 }

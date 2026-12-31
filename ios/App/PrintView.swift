@@ -122,6 +122,7 @@ struct PrintOptionsEditor: View {
 
 /// Picks the AMS slot for each filament a sliced file needs.
 struct MappingEditor: View {
+    @EnvironmentObject var store: AppStore
     let usage: [FilamentUse]
     @Binding var mapping: [Int]
     let trays: [AMSTray]
@@ -151,6 +152,9 @@ struct MappingEditor: View {
         if duplicate {
             Label("Two filaments share a slot", systemImage: "exclamationmark.triangle.fill")
                 .font(.footnote).foregroundStyle(.orange)
+        }
+        ForEach(MappingSafety.issues(usage, mapping: mapping, status: store.status), id: \.self) { warning in
+            Label(warning, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.orange)
         }
     }
 }

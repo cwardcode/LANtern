@@ -35,6 +35,7 @@ iPhone app ──MQTT/TLS :8883──▶ printer          status, controls, AMS,
 | Toolpaths | Scrub sliced layers and filter travel/extrusion and filament; estimate material and optional electricity cost |
 | Local library | Save model files on the phone, search names/tags, add notes and open files for slicing |
 | Maintenance | Per-printer reminders for plate cleaning, nozzle replacement and other tasks; record completion dates |
+| Reliability | Read-only diagnostics with copyable redacted output; backup/restore for settings and local models; per-printer Live Activity push; AMS mapping checks and a manual queue handoff checklist |
 
 ## Step-by-step setup
 
@@ -59,7 +60,7 @@ curl http://localhost:8787/health
 | `THINGIVERSE_TOKEN` | Enables Thingiverse ([app token](https://www.thingiverse.com/developers)) |
 | `MYMINIFACTORY_KEY` | Enables MyMiniFactory ([API key](https://www.myminifactory.com/settings/developer)) |
 | `CULTS3D_USER`, `CULTS3D_KEY` | Enables experimental Cults3D search (your username and an [API key](https://cults3d.com/en/api/keys)); download on Cults3D and import the file |
-| `PRINTERS_JSON` | Optional JSON list of extra printers for the same proxy: `[{ "ip": "192.168.1.51", "serial": "SERIAL", "code": "ACCESSCODE", "name": "Second printer" }]`. Keep the primary `PRINTER_*` above for APNs; extra monitors currently support notifications/HA, not Live Activity push. |
+| `PRINTERS_JSON` | Optional JSON list of extra printers for the same proxy: `[{ "ip": "192.168.1.51", "serial": "SERIAL", "code": "ACCESSCODE", "name": "Second printer" }]`. The primary `PRINTER_*` values remain optional; extra monitors support notifications/HA and scoped Live Activity push. |
 
 Printables and MakerWorld need no key. `/health` lists the enabled providers. The first build downloads OrcaSlicer
 and takes several minutes. Do not expose port 8787 to the internet; the camera URL carries the access code.
@@ -249,6 +250,10 @@ Settings tab:
 
 **Runout and maintenance:** The Filament and Printer tabs suggest loaded compatible AMS backups and flag a runout pause. LANtern does not silently change a running job's filament mapping. Follow the printer's refill prompt before resuming. Add per-printer maintenance reminders in Settings → Printer care and mark them done when completed.
 
+**Diagnostics and backups:** Settings → Diagnostics runs read-only checks for proxy reachability/authentication, printer MQTT freshness, SD-card access, camera and APNs; it can copy redacted results. Settings → Backup & restore exports printers, presets, queues, local model files, inventory, costs and maintenance. Credentials are excluded; re-enter access codes and proxy tokens after restoring. The backup can be large when it includes model files.
+
+**Print handoff:** In Files → Queue, open a job and confirm the bed is clear, correct plate installed, filament checked and printer selected before reviewing the file. The queue still never starts automatically. Before starting a sliced job, incompatible, empty, missing or zero-percent mapped AMS slots are flagged and block sending; an unreported external spool is a warning to verify manually.
+
 ### 4. Print a model
 Models → pick a model → **Download from website** → tap the site's download button → choose material and
 build plate → **Slice** → check the filament assignments → **Start print**. Models that are already sliced `.gcode.3mf` skip slicing.
@@ -318,7 +323,7 @@ The SwiftUI app target only builds on macOS/Xcode. Layout: `proxy/app` (FastAPI,
 - Push while the app is closed requires the proxy monitor and ntfy; Live Activity push additionally needs your APNs key. Apple accepted a test push (HTTP 200); display on the phone was not confirmed.
 - Skipping objects is built on the community-documented `skip_objects` command; object listing is verified, the command itself has **not** been tried on the printer.
 - Inventory deduction is a slicer-based estimate scaled by confirmed progress; it cannot measure actual extrusion. Correct failed/stopped usage in History.
-- Multi-printer routing and profile selection are implemented; only the X1C was available for hardware verification. The queue never starts a job automatically. Extra printers sharing one proxy currently use that proxy for notifications/Home Assistant, while Live Activity push remains assigned to the primary printer.
+- Multi-printer routing and profile selection are implemented; only the X1C was available for hardware verification. The queue never starts a job automatically. Extra printers sharing one proxy can register separate Live Activity tokens by serial; each printer must be opened on the phone so it can register, and Apple delivery for a second physical printer has not been verified.
 
 ### Hardware acceptance checklist
 With the printer supervised, bed clear, and no active job: enable LAN-only mode and Developer Mode;

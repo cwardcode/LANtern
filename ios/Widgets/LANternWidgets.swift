@@ -22,6 +22,7 @@ struct PrintLiveActivity: Widget {
                     Spacer()
                     Text("\(context.state.percent)%").font(.title3.bold().monospacedDigit())
                 }
+                if let name = context.attributes.printerName { Text(name).font(.caption).foregroundStyle(.secondary) }
                 ProgressView(value: Double(context.state.percent), total: 100).tint(.green)
                 HStack {
                     Text(remaining(context.state.remainingMinutes))

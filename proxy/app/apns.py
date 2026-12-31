@@ -32,24 +32,34 @@ def _load() -> dict:
         return {}
 
 
-def tokens(kind: str) -> list[str]:
-    return _load().get(kind, [])
+def tokens(kind: str, serial: str = "") -> list[str]:
+    data = _load()
+    return data.get("scoped", {}).get(serial, {}).get(kind, []) if serial else data.get(kind, [])
 
 
-def register(kind: str, token: str) -> None:
+def available_tokens(kind: str, serial: str = "") -> list[str]:
+    found = tokens(kind, serial)
+    return found or (tokens(kind) if serial and serial == config.PRINTER_SERIAL else [])
+
+
+def register(kind: str, token: str, serial: str = "") -> None:
     if kind not in KINDS or not re.fullmatch(r"[0-9a-fA-F]{32,400}", token):
         raise ValueError("Invalid push token")
+    if serial and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", serial):
+        raise ValueError("Invalid printer serial")
     with _LOCK:
         data = _load()
+        target = data.setdefault("scoped", {}).setdefault(serial, {}) if serial else data
         # Newest last; a phone rotates tokens, so keep only a few.
-        data[kind] = ([t for t in data.get(kind, []) if t != token] + [token])[-5:]
+        target[kind] = ([t for t in target.get(kind, []) if t != token] + [token])[-5:]
         _file().write_text(json.dumps(data))
 
 
-def forget(kind: str, token: str | None = None) -> None:
+def forget(kind: str, token: str | None = None, serial: str = "") -> None:
     with _LOCK:
         data = _load()
-        data[kind] = [t for t in data.get(kind, []) if token and t != token]
+        target = data.setdefault("scoped", {}).setdefault(serial, {}) if serial else data
+        target[kind] = [t for t in target.get(kind, []) if token and t != token]
         _file().write_text(json.dumps(data))
 
 
@@ -71,7 +81,10 @@ def payload(event: str, state: dict, now: float | None = None) -> dict:
     aps = {"timestamp": now, "event": event, "content-state": content_state(state)}
     name = str(state.get("subtask_name") or "Print")
     if event == "start":
-        aps |= {"attributes-type": "PrintActivityAttributes", "attributes": {"jobName": name},
+        attributes = {"jobName": name}
+        if state.get("printer_serial"): attributes["printerSerial"] = state["printer_serial"]
+        if state.get("printer_name"): attributes["printerName"] = state["printer_name"]
+        aps |= {"attributes-type": "PrintActivityAttributes", "attributes": attributes,
                 "alert": {"title": "Print started", "body": name}}
     elif event == "end":
         aps["dismissal-date"] = now + 600
@@ -79,8 +92,9 @@ def payload(event: str, state: dict, now: float | None = None) -> dict:
 
 
 class APNs:
-    def __init__(self):
+    def __init__(self, serial: str = ""):
         self._jwt, self._issued = "", 0.0
+        self.serial = serial
 
     def _auth(self) -> str:
         # Apple rejects tokens older than an hour and throttles ones refreshed too often.
@@ -92,7 +106,7 @@ class APNs:
         return self._jwt
 
     def send(self, kind: str, event: str, state: dict, priority: int = 10) -> None:
-        targets = tokens(kind)
+        targets = available_tokens(kind, self.serial)
         if not enabled() or not targets:
             return
         host = "api.sandbox.push.apple.com" if config.APNS_SANDBOX else "api.push.apple.com"
@@ -107,7 +121,7 @@ class APNs:
                     log.warning("APNs delivery failed: %s", type(e).__name__)
                     continue
                 if r.status_code == 410 or "BadDeviceToken" in r.text:
-                    forget(kind, token)
+                    forget(kind, token, self.serial)
                 elif r.status_code != 200:
                     log.warning("APNs rejected a push: HTTP %s %s", r.status_code, r.text[:200])
 
@@ -119,8 +133,9 @@ class LiveActivityPusher:
     INTERVAL = 30
     START_DELAY = 20
 
-    def __init__(self, sender: APNs | None = None, clock=time.time, submit=None):
-        self.sender = sender or APNs()
+    def __init__(self, sender: APNs | None = None, clock=time.time, submit=None, serial: str = "", name: str = ""):
+        self.sender = sender or APNs(serial)
+        self.serial, self.name = serial, name
         self.clock = clock
         self.submit = submit or self._queue
         self.last_state, self.last_progress, self.last_sent = None, None, 0.0
@@ -143,16 +158,17 @@ class LiveActivityPusher:
         status = state.get("gcode_state")
         if status is None or not enabled():
             return
+        if self.serial: state = state | {"printer_serial": self.serial, "printer_name": self.name}
         now = self.clock()
         progress = (state.get("mc_percent"), state.get("layer_num"))
         was, active = self.last_state, status in self.ACTIVE
         if active and was is not None and was not in self.ACTIVE:
-            forget("update")  # tokens belong to the previous activity
+            forget("update", serial=self.serial)  # tokens belong to the previous activity
             # Give an open app the chance to create the activity itself, to avoid a duplicate.
             self.start_due = now + self.START_DELAY
         if self.start_due and now >= self.start_due:
             self.start_due = None
-            if active and not tokens("update"):
+            if active and not available_tokens("update", self.serial):
                 self.submit("start", "start", dict(state), 10)
         if was in self.ACTIVE and not active:
             self.start_due = None

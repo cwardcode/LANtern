@@ -5,16 +5,19 @@ import UniformTypeIdentifiers
 struct QueueView: View {
     @EnvironmentObject var store: AppStore
     @State private var target: QueueItem?
-    @State private var confirm: QueueItem?
     @State private var adding = false
     @State private var opening: LocalModel?
     @State private var openingItem: QueueItem?
+    @State private var bed = false
+    @State private var plate = false
+    @State private var filament = false
+    @State private var printer = false
 
     var body: some View {
         List {
             if store.activeQueue.isEmpty { Text("No queued jobs for this printer.").foregroundStyle(.secondary) }
             ForEach(store.activeQueue) { item in
-                Button { target = item } label: {
+                Button { bed = false; plate = false; filament = false; printer = false; target = item } label: {
                     VStack(alignment: .leading) {
                         Text(item.title).font(.headline)
                         Text("Plate \(item.plate) · \(item.note.isEmpty ? "Manual start" : item.note)").font(.caption).foregroundStyle(.secondary)
@@ -41,20 +44,19 @@ struct QueueView: View {
                     Text("Printer: \(store.activePrinter?.display ?? "Not selected")")
                     Text("Plate: \(item.plate)")
                     if !item.note.isEmpty { Text(item.note) }
-                    Button("Review file and confirm start") { target = nil; confirm = item }
-                        .disabled(store.status.isPrinting || store.status.isPaused)
+                    Toggle("Bed cleared", isOn: $bed)
+                    Toggle("Correct plate installed", isOn: $plate)
+                    Toggle("Filament checked", isOn: $filament)
+                    Toggle("I confirm this printer", isOn: $printer)
+                    Button("Confirm and review file") {
+                        if let model = store.models.first(where: { $0.id.uuidString == item.file }) {
+                            openingItem = item; target = nil; opening = model
+                        }
+                    }.disabled(!bed || !plate || !filament || !printer || store.selectedPrinter != item.printerID ||
+                               store.status.isPrinting || store.status.isPaused)
                 }
                 .navigationTitle("Queued job")
             }
-        }
-        .confirmationDialog("Clear the bed and start this job?", isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
-                            titleVisibility: .visible) {
-            Button("Open for review") {
-                if let item = confirm, let model = store.models.first(where: { $0.id.uuidString == item.file }) {
-                    openingItem = item; opening = model
-                }
-            }
-            Button("Cancel", role: .cancel) {}
         }
         .sheet(item: $opening) { model in
             NavigationStack { ImportView(file: store.modelURL(model), queued: openingItem) }

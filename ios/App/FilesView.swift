@@ -11,13 +11,18 @@ struct FilesView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("Section", selection: $section) {
-                    ForEach(Section.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .pickerStyle(.menu).padding()
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Section.allCases, id: \.self) { item in
+                            Button(item.rawValue) { section = item }
+                                .buttonStyle(.borderedProminent)
+                                .tint(section == item ? .accentGreen : .gray.opacity(0.25))
+                        }
+                    }.padding(.horizontal)
+                }.padding(.vertical, 8)
                 switch section {
                 case .history: HistoryView()
-                case .sd: FolderView(path: "/", title: "Files")
+                case .sd: FolderView(path: "/", title: "Files").id(store.selectedPrinter)
                 case .importFile: ImportView()
                 case .compare: CompareView()
                 case .queue: QueueView()
