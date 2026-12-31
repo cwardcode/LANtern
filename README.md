@@ -13,8 +13,6 @@ Monitor, slice and print to Bambu Lab printers without Bambu Cloud.</p>
 
 ## Screenshots
 
-Simulator screenshots use clearly fictional printer data; no printer, credentials or private files are shown.
-
 <p align="center">
   <a href="docs/screenshots/printer.png"><img src="docs/screenshots/printer.png" width="190" alt="Printer dashboard"></a>
   <a href="docs/screenshots/filament.png"><img src="docs/screenshots/filament.png" width="190" alt="AMS filament view"></a>
@@ -59,6 +57,7 @@ iPhone app ──MQTT/TLS :8883──▶ printer          status, controls, AMS,
 | Spool tracking | Edit names, RFID, remaining grams, K-value and Orca profile; recognize a tagged spool across printers; merge duplicates; see loaded backup suggestions and pre-print shortfalls |
 | Spool history | Per-spool load/replacement events and linked print usage; replacement confirmation; archive/empty controls; vendor, price and purchase date |
 | Reliability | Partial AMS reports preserve known tray data; print preflight shows spool cost/remaining grams; journal photos and service timeline; explicit merge preview |
+| Hardware verification | A supervised checklist records which physical checks were completed; it does not send printer commands |
 
 Firmware release lookup now uses Bambu’s official X1 release-history wiki plus bundled official CDN links. The download page may return a Cloudflare challenge; LANtern does not attempt to bypass it.
 | Alerts | Local notifications (finished/failed/paused, low AMS filament); plain-English **HMS** explanations; Live Activity + home-screen widget |

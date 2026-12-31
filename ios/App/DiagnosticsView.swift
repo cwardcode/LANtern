@@ -13,6 +13,9 @@ struct DiagnosticsView: View {
                 Button("Run checks") { Task { await run() } }.disabled(busy)
                 if busy { ProgressView() }
             }
+            Section("Hardware verification") {
+                NavigationLink("Supervised hardware checklist") { HardwareChecklistView() }
+            }
             Section("Service timeline") {
                 ForEach(Array(store.serviceChecks.keys).sorted(), id: \.self) { key in
                     if let date = store.serviceChecks[key] { Text("\(key): \(date.formatted(date: .abbreviated, time: .shortened))") }
