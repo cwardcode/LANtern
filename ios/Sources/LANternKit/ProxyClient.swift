@@ -304,6 +304,16 @@ public struct ProxyClient: Sendable {
         try JSONDecoder().decode(Profiles.self, from: try await request("api/profiles"))
     }
 
+    public func profile(kind: String, name: String) async throws -> Data {
+        var c = URLComponents(url: baseURL.appendingPathComponent("api/profiles/\(kind)"), resolvingAgainstBaseURL: false)!
+        c.percentEncodedPath = c.percentEncodedPath + "/" + (name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name)
+        var req = URLRequest(url: c.url!)
+        if !token.isEmpty { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        let (data, response) = try await URLSession.shared.data(for: req)
+        if let http = response as? HTTPURLResponse, http.statusCode >= 400 { throw ProxyError.http(http.statusCode, String(data: data, encoding: .utf8) ?? "") }
+        return data
+    }
+
     public struct MeshObject: Codable, Identifiable, Sendable {
         public struct Triangle: Codable, Sendable {
             public let v: [Int]

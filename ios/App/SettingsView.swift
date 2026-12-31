@@ -1,10 +1,13 @@
 import SwiftUI
 import LANternKit
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @EnvironmentObject var store: AppStore
     @State private var scanning = false
     @State private var found: [String] = []
+    @State private var exporting = false
+    @State private var document: BackupFile?
 
     var body: some View {
         NavigationStack {
@@ -72,6 +75,12 @@ struct SettingsView: View {
                 Section("Support") {
                     NavigationLink("Diagnostics") { DiagnosticsView() }
                     NavigationLink("Backup & restore") { BackupView() }
+                    Button("Export printer setup (no credentials)") {
+                        if let p = store.activePrinter {
+                            var safe = p; safe.proxyURL = LANternBackup.sanitizedURL(safe.proxyURL)
+                            if let data = try? JSONEncoder().encode(safe) { document = BackupFile(data: data); exporting = true }
+                        }
+                    }
                 }
                 Section {
                     Toggle("Show adult (NSFW) models", isOn: $store.showNSFW)
@@ -84,6 +93,7 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+            .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: "LANtern-printer") { _ in }
         }
     }
 }

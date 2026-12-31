@@ -18,13 +18,15 @@ struct BackupView: View {
     @State private var backup: Data?
     @State private var document: BackupFile?
     @State private var message: String?
+    @State private var includeFiles = true
 
     var body: some View {
         Form {
             Section("Backup") {
                 Text("Includes printers, presets, queues, local model files, maintenance, inventory and costs. Access codes and proxy tokens are never exported.")
+                Toggle("Include model files", isOn: $includeFiles)
                 Button("Export backup") {
-                    do { document = BackupFile(data: try store.backup()); exporting = true }
+                    do { document = BackupFile(data: try store.backup(includeFiles: includeFiles)); exporting = true }
                     catch { message = error.localizedDescription }
                 }
             }

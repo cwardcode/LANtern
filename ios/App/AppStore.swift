@@ -152,12 +152,15 @@ final class AppStore: ObservableObject {
         func saveMaintenance() { JSONFile<[Maintenance]>(maintenanceFile).save(maintenance) }
         func saveCosts() { JSONFile<CostSettings>(costsFile).save(costs) }
 
-        func backup() throws -> Data {
+        func backup(includeFiles: Bool = true) throws -> Data {
             var safe = printers
             for i in safe.indices { safe[i].proxyURL = LANternBackup.sanitizedURL(safe[i].proxyURL) }
-            let files = try models.map { LANternBackup.ModelFile(name: $0.file, data: try Data(contentsOf: modelURL($0))) }
+            let files = try includeFiles ? models.map { LANternBackup.ModelFile(name: $0.file, data: try Data(contentsOf: modelURL($0))) } : []
             let data = LANternBackup(printers: safe, selectedPrinter: selectedPrinter, presets: presets, queue: queue,
-                                     models: models, files: files, maintenance: maintenance, costs: costs, inventory: inventory)
+                                     models: includeFiles ? models : [], files: files, maintenance: maintenance, costs: costs, inventory: inventory)
+            if !includeFiles {
+                var copy = data; copy.queue = []; return try JSONEncoder().encode(copy)
+            }
             return try JSONEncoder().encode(data)
         }
 

@@ -77,6 +77,12 @@ def get_profiles():
     }
 
 
+@app.get("/api/profiles/{kind}/{name}", dependencies=[Depends(auth)])
+def get_profile(kind: str, name: str):
+    try: return profiles.public_profile(kind, name)
+    except (ValueError, KeyError) as e: raise HTTPException(422, str(e)) from e
+
+
 def _failure_reason(error: Exception) -> str:
     """Describe a provider failure without logging request URLs, which can carry API keys."""
     response = getattr(error, "response", None)

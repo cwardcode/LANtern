@@ -17,6 +17,7 @@ struct PaintView: View {
     @State private var error: String?
     @State private var busy = false
     @State private var previous: CGPoint?
+    @State private var undo: [[Int: [Int: Int]]] = []
 
     var current: ProxyClient.MeshObject? { objects.first { $0.id == object } ?? objects.first }
 
@@ -46,9 +47,11 @@ struct PaintView: View {
                         }
                         Spacer()
                         Button("Reset") {
+                            undo.append(colors)
                             let ids = Set((colors[current.id] ?? [:]).keys).union(current.triangles.enumerated().filter { $0.element.color != 1 }.map(\.offset))
                             colors[current.id] = Dictionary(uniqueKeysWithValues: ids.map { ($0, 1) })
                         }.disabled((colors[current.id] ?? [:]).isEmpty)
+                        Button("Undo") { if let last = undo.popLast() { colors = last } }.disabled(undo.isEmpty)
                     }
                     ColorPicker("Selected colour", selection: Binding(get: { Color(hex: palette[selected - 1]) },
                                                                        set: { palette[selected - 1] = $0.hexString }),
@@ -71,6 +74,7 @@ struct PaintView: View {
                             }
                         }
                         .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                            if previous == nil { undo.append(colors); if undo.count > 20 { undo.removeFirst() } }
                             stroke(value.location, size: proxy.size, object: current)
                             previous = value.location
                         }.onEnded { _ in previous = nil })

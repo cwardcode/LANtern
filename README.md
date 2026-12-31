@@ -258,6 +258,8 @@ Settings tab:
 
 **Files and editing:** Files → SD card → Manage uploads a file or makes a folder. Swipe a row to rename or delete, or use its context menu to download it. Downloads are saved through the iOS file picker. In Import, Transform / duplicate moves, scales, rotates or duplicates an object; Advanced slicing exposes infill pattern, seam position, walls, top/bottom layers and skirts. Camera → Snapshot saves/shares a still. The G-code console supports a saved macro and asks before sending; extrusion is disabled below 170°C. These are not substitutes for a full desktop slicer or physical safety checks.
 
+Painting supports undo; presets retain advanced slicing values; filament profiles can be exported as JSON. Backups can omit model files, and Settings can export a printer setup without credentials. The queue identifies missing local files before review.
+
 ### 4. Print a model
 Models → pick a model → **Download from website** → tap the site's download button → choose material and
 build plate → **Slice** → check the filament assignments → **Start print**. Models that are already sliced `.gcode.3mf` skip slicing.

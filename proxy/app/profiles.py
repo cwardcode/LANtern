@@ -23,6 +23,12 @@ def list_profiles(kind: str) -> list[str]:
     return sorted(n for (k, n) in _index() if k == kind)
 
 
+def public_profile(kind: str, name: str) -> dict:
+    if kind not in ("process", "filament"): raise ValueError("Unsupported profile kind.")
+    data = resolve(kind, name)
+    return {"kind": kind, "name": name, "data": data}
+
+
 def machine_process(machine: str, requested: str) -> str:
     if "X1" in machine or requested != config.DEFAULT_PROCESS:
         return requested

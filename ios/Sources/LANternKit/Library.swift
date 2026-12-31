@@ -132,6 +132,7 @@ public struct PrintPreset: Codable, Equatable, Hashable, Identifiable, Sendable 
     public var supports: Bool
     public var bedType: String
     public var options: PrinterCommand.PrintOptions
+    public var advanced: [String: String] = [:]
 
     public init(name: String, material: String, filament: String, layerHeight: Double = 0, infill: Double = 0,
                 supportsOn: Bool = false, supports: Bool = false, bedType: String = "Textured PEI Plate",
@@ -139,6 +140,18 @@ public struct PrintPreset: Codable, Equatable, Hashable, Identifiable, Sendable 
         self.name = name; self.material = material; self.filament = filament
         self.layerHeight = layerHeight; self.infill = infill; self.supportsOn = supportsOn
         self.supports = supports; self.bedType = bedType; self.options = options
+    }
+
+    enum CodingKeys: String, CodingKey { case id, name, material, filament, layerHeight, infill, supportsOn, supports, bedType, options, advanced }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        name = try c.decode(String.self, forKey: .name); material = try c.decode(String.self, forKey: .material)
+        filament = try c.decode(String.self, forKey: .filament)
+        layerHeight = try c.decode(Double.self, forKey: .layerHeight); infill = try c.decode(Double.self, forKey: .infill)
+        supportsOn = try c.decode(Bool.self, forKey: .supportsOn); supports = try c.decode(Bool.self, forKey: .supports)
+        bedType = try c.decode(String.self, forKey: .bedType); options = try c.decode(PrinterCommand.PrintOptions.self, forKey: .options)
+        advanced = try c.decodeIfPresent([String: String].self, forKey: .advanced) ?? [:]
     }
 }
 

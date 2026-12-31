@@ -20,7 +20,7 @@ struct QueueView: View {
                 Button { bed = false; plate = false; filament = false; printer = false; target = item } label: {
                     VStack(alignment: .leading) {
                         Text(item.title).font(.headline)
-                        Text("Plate \(item.plate) · \(item.note.isEmpty ? "Manual start" : item.note)").font(.caption).foregroundStyle(.secondary)
+                        Text("Plate \(item.plate) · \(store.models.contains { $0.id.uuidString == item.file } ? "Ready to review" : "Missing local file") · \(item.note.isEmpty ? "Manual start" : item.note)").font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 .swipeActions {
@@ -52,7 +52,7 @@ struct QueueView: View {
                         if let model = store.models.first(where: { $0.id.uuidString == item.file }) {
                             openingItem = item; target = nil; opening = model
                         }
-                    }.disabled(!bed || !plate || !filament || !printer || store.selectedPrinter != item.printerID ||
+                    }.disabled(!bed || !plate || !filament || !printer || store.selectedPrinter != item.printerID || !store.models.contains { $0.id.uuidString == item.file } ||
                                store.status.isPrinting || store.status.isPaused)
                 }
                 .navigationTitle("Queued job")

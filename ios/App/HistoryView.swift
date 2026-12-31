@@ -217,6 +217,8 @@ struct ImportView: View {
     @State private var palette = ["FFFFFF", "FF0000", "0000FF", "FFFF00"]
     @State private var advanced: [String: String] = [:]
     @State private var transforming = false
+    @State private var exportingProfile = false
+    @State private var profileDocument: BackupFile?
     @AppStorage(SliceOptionsEditor.plateKey) private var bedType = SliceOptionsEditor.defaultPlate
 
     /// Anything that changes the sliced result.
@@ -227,8 +229,10 @@ struct ImportView: View {
     var trays: [AMSTray] { store.status.ams.flatMap(\.trays).filter { $0.supportsLegacyMapping && !$0.type.isEmpty } }
 
     var preset: PrintPreset {
-        .init(name: model?.title ?? name, material: material, filament: filament, layerHeight: layerHeight, infill: infill,
-              supportsOn: supportsOn, supports: supports, bedType: bedType, options: options)
+        var p = PrintPreset(name: model?.title ?? name, material: material, filament: filament, layerHeight: layerHeight, infill: infill,
+                            supportsOn: supportsOn, supports: supports, bedType: bedType, options: options)
+        p.advanced = advanced
+        return p
     }
 
     var body: some View {
@@ -256,6 +260,10 @@ struct ImportView: View {
                             $0.uppercased().contains(material.uppercased()) && ($0.contains("@BBL X1C") || $0.contains("@BBL \(profileSuffix)"))
                         })).sorted(), id: \.self) { Text($0.replacingOccurrences(of: " @BBL X1C", with: "")).tag($0) }
                     }
+                    Button("Export filament profile") { Task {
+                        do { if let p = store.proxy { profileDocument = BackupFile(data: try await p.profile(kind: "filament", name: filament)); exportingProfile = true } }
+                        catch { status = error.localizedDescription }
+                    } }.buttonStyle(.bordered)
                     SliceOptionsEditor(layerHeight: $layerHeight, infill: $infill, supportsOn: $supportsOn, supports: $supports)
                     DisclosureGroup("Advanced slicing") {
                         Picker("Infill pattern", selection: Binding(get: { advanced["infill_pattern"] ?? "grid" }, set: { advanced["infill_pattern"] = $0 })) {
@@ -329,6 +337,7 @@ struct ImportView: View {
         .screenBackground()
         .navigationTitle(downloaded ? "Print" : "Import")
         .sheet(isPresented: $saving) { PresetSheet(preset: preset) }
+        .fileExporter(isPresented: $exportingProfile, document: profileDocument, contentType: .json, defaultFilename: "LANtern-filament-profile") { _ in }
         .sheet(isPresented: $transforming) {
             if let file { TransformView(file: file) { data in
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent("lantern-\(UUID().uuidString).3mf")
@@ -386,6 +395,7 @@ struct ImportView: View {
     func apply(_ p: PrintPreset) {
         material = p.material; filament = p.filament; layerHeight = p.layerHeight; infill = p.infill
         supportsOn = p.supportsOn; supports = p.supports; bedType = p.bedType; options = p.options
+        advanced = p.advanced
     }
 
     func loadProfiles() async {
