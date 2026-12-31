@@ -143,7 +143,12 @@ struct MappingEditor: View {
                 Spacer()
                 Picker("Slot", selection: Binding(get: { mapping.indices.contains(i) ? mapping[i] : 254 },
                                                   set: { if mapping.indices.contains(i) { mapping[i] = $0 } })) {
-                    ForEach(trays) { tray in
+                    ForEach(trays.sorted { a, b in
+                        let aFit = a.type.caseInsensitiveCompare(use.type) == .orderedSame
+                        let bFit = b.type.caseInsensitiveCompare(use.type) == .orderedSame
+                        if aFit != bFit { return aFit }
+                        return a.id < b.id
+                    }) { tray in
                         let spool = store.scopedInventory.spool(inSlot: tray.id)
                         Text("AMS \(tray.amsId + 1)·\(tray.trayId + 1) \(spool?.name ?? tray.type)\(spool.map { " · \(Int($0.remainingGrams))g" } ?? (tray.remain >= 0 ? " · \(tray.remain)%" : ""))")
                             .tag(tray.id)

@@ -201,10 +201,16 @@ public struct Spool: Codable, Identifiable, Hashable, Sendable {
     public var profile: String = ""
     public var kValue: Double?
     public var manualWeight = false
+    public var vendor = ""
+    public var price: Double?
+    public var purchased: Date?
+    public var archived = false
+    public var lastSeen: Date?
 
     enum CodingKeys: String, CodingKey {
         case id, name, material, colorHex, totalGrams, remainingGrams, slot, printerID, tagUID, trayUUID,
-             detectedMaterial, detectedColor, autoDetected, lastReportedRemain, profile, kValue, manualWeight
+             detectedMaterial, detectedColor, autoDetected, lastReportedRemain, profile, kValue, manualWeight,
+             vendor, price, purchased, archived, lastSeen
     }
 
     public init(from decoder: Decoder) throws {
@@ -222,6 +228,11 @@ public struct Spool: Codable, Identifiable, Hashable, Sendable {
         profile = try c.decodeIfPresent(String.self, forKey: .profile) ?? ""
         kValue = try c.decodeIfPresent(Double.self, forKey: .kValue)
         manualWeight = try c.decodeIfPresent(Bool.self, forKey: .manualWeight) ?? false
+        vendor = try c.decodeIfPresent(String.self, forKey: .vendor) ?? ""
+        price = try c.decodeIfPresent(Double.self, forKey: .price)
+        purchased = try c.decodeIfPresent(Date.self, forKey: .purchased)
+        archived = try c.decodeIfPresent(Bool.self, forKey: .archived) ?? false
+        lastSeen = try c.decodeIfPresent(Date.self, forKey: .lastSeen)
     }
 
     public init(name: String, material: String, colorHex: String, totalGrams: Double = 1000,
@@ -240,10 +251,44 @@ public struct Spool: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+public struct SpoolEvent: Codable, Equatable, Identifiable, Sendable {
+    public var id = UUID()
+    public var spool: UUID
+    public var printer: UUID?
+    public var slot: Int?
+    public var date = Date()
+    public var action: String
+    public init(spool: UUID, printer: UUID?, slot: Int?, action: String) {
+        self.spool = spool; self.printer = printer; self.slot = slot; self.action = action
+    }
+}
+
+public struct SpoolReplacement: Codable, Equatable, Identifiable, Sendable {
+    public var id = UUID()
+    public var printer: UUID
+    public var slot: Int
+    public var old: UUID
+    public var new: UUID
+    public init(printer: UUID, slot: Int, old: UUID, new: UUID) {
+        self.printer = printer; self.slot = slot; self.old = old; self.new = new
+    }
+}
+
 /// Spool inventory with weight tracking; usage is deducted when a print starts.
 public struct Inventory: Codable, Equatable, Sendable {
     public var spools: [Spool] = []
     public var lowThresholdGrams = 100.0
+    public var events: [SpoolEvent] = []
+    public var replacements: [SpoolReplacement] = []
+
+    enum CodingKeys: String, CodingKey { case spools, lowThresholdGrams, events, replacements }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        spools = try c.decodeIfPresent([Spool].self, forKey: .spools) ?? []
+        lowThresholdGrams = try c.decodeIfPresent(Double.self, forKey: .lowThresholdGrams) ?? 100
+        events = try c.decodeIfPresent([SpoolEvent].self, forKey: .events) ?? []
+        replacements = try c.decodeIfPresent([SpoolReplacement].self, forKey: .replacements) ?? []
+    }
 
     public init() {}
 
@@ -254,6 +299,7 @@ public struct Inventory: Codable, Equatable, Sendable {
             if tray.type.isEmpty {
                 for i in spools.indices where spools[i].autoDetected && spools[i].printerID == printer && spools[i].slot == tray.id {
                     spools[i].slot = nil
+                    event(spools[i].id, printer, tray.id, "Slot emptied")
                 }
                 continue
             }
@@ -275,11 +321,29 @@ public struct Inventory: Codable, Equatable, Sendable {
                 spool.printerID = printer; spool.autoDetected = true
                 spools.append(spool); index = spools.count - 1
             }
-            for i in spools.indices where i != index && spools[i].printerID == printer && spools[i].slot == tray.id { spools[i].slot = nil }
+            for i in spools.indices where i != index && spools[i].printerID == printer && spools[i].slot == tray.id {
+                if !spools[i].matches(tray) && !spools[i].archived &&
+                    !replacements.contains(where: { $0.printer == printer && $0.slot == tray.id && $0.old == spools[i].id && $0.new == spools[index].id }) {
+                    replacements.append(SpoolReplacement(printer: printer, slot: tray.id, old: spools[i].id, new: spools[index].id))
+                }
+                spools[i].slot = nil
+                event(spools[i].id, printer, tray.id, "Replaced in slot")
+            }
+            if spools[index].slot != tray.id || spools[index].printerID != printer {
+                event(spools[index].id, printer, tray.id, "Loaded in slot")
+            }
             spools[index].printerID = printer; spools[index].slot = tray.id
+            if spools[index].lastSeen.map({ Date().timeIntervalSince($0) > 60 }) ?? true { spools[index].lastSeen = Date() }
             if !tray.tagUID.isEmpty { spools[index].tagUID = tray.tagUID }
             if !tray.trayUUID.isEmpty { spools[index].trayUUID = tray.trayUUID }
             spools[index].detectedMaterial = tray.type; spools[index].detectedColor = tray.colorHex
+            if spools[index].autoDetected, let weight = tray.spoolWeight, weight > 0 {
+                if spools[index].totalGrams != weight {
+                    let fraction = spools[index].totalGrams > 0 ? spools[index].remainingGrams / spools[index].totalGrams : 1
+                    spools[index].totalGrams = weight
+                    if spools[index].lastReportedRemain == nil && !spools[index].manualWeight { spools[index].remainingGrams = weight * fraction }
+                }
+            }
             if spools[index].kValue == nil { spools[index].kValue = tray.kValue }
             if tray.remain >= 0 && spools[index].lastReportedRemain != tray.remain {
                 if spools[index].autoDetected && !spools[index].manualWeight {
@@ -290,6 +354,22 @@ public struct Inventory: Codable, Equatable, Sendable {
         }
     }
 
+        public mutating func event(_ spool: UUID, _ printer: UUID?, _ slot: Int?, _ action: String) {
+            events.insert(SpoolEvent(spool: spool, printer: printer, slot: slot, action: action), at: 0)
+            if events.count > 500 { events.removeLast(events.count - 500) }
+        }
+
+        public mutating func resolve(_ replacement: SpoolReplacement, correction: Bool) {
+            if correction, let old = spools.firstIndex(where: { $0.id == replacement.old }),
+               let new = spools.firstIndex(where: { $0.id == replacement.new }) {
+                spools[old].material = spools[new].material; spools[old].colorHex = spools[new].colorHex
+                spools[old].tagUID = spools[new].tagUID; spools[old].trayUUID = spools[new].trayUUID
+                spools[old].slot = spools[new].slot; spools[old].printerID = spools[new].printerID
+                merge(replacement.new, into: replacement.old)
+            }
+            replacements.removeAll { $0.id == replacement.id }
+        }
+
         public mutating func merge(_ source: UUID, into target: UUID) {
             guard source != target, let from = spools.firstIndex(where: { $0.id == source }),
                   let to = spools.firstIndex(where: { $0.id == target }) else { return }
@@ -297,6 +377,7 @@ public struct Inventory: Codable, Equatable, Sendable {
             if spools[to].trayUUID.isEmpty { spools[to].trayUUID = spools[from].trayUUID }
             if spools[to].slot == nil { spools[to].slot = spools[from].slot; spools[to].printerID = spools[from].printerID }
             if spools[to].profile.isEmpty { spools[to].profile = spools[from].profile }
+            for i in events.indices where events[i].spool == source { events[i].spool = target }
             spools.remove(at: from)
         }
 

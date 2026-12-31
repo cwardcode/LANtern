@@ -6,6 +6,7 @@ struct InventoryCard: View {
     @EnvironmentObject var store: AppStore
     @State private var adding = false
     @State private var editing: Spool?
+    @State private var detail: Spool?
 
     var slots: [AMSTray] { store.status.ams.flatMap(\.trays).filter(\.supportsLegacyMapping) }
 
@@ -30,6 +31,8 @@ struct InventoryCard: View {
                         }
                         Button("Not loaded") { store.assignSpool(sp.id, slot: nil) }
                         Button("Edit spool") { editing = sp }
+                        Button("Spool details & history") { detail = sp }
+                        Button("Mark empty") { store.markSpoolEmpty(sp.id) }
                         ForEach(store.inventory.duplicates(sp)) { duplicate in
                             Button("Merge into \(duplicate.name)") { store.inventory.merge(sp.id, into: duplicate.id) }
                         }
@@ -38,11 +41,19 @@ struct InventoryCard: View {
                         Text(sp.slot.map { "AMS \($0 / 4 + 1)·\($0 % 4 + 1)" } ?? "Unloaded").font(.caption.weight(.semibold))
                     }
                 }
+                if store.inventory.spools.contains(where: { $0.archived }) {
+                    DisclosureGroup("Archived spools") {
+                        ForEach(store.inventory.spools.filter(\.archived)) { spool in
+                            Button(spool.name) { detail = spool }
+                        }
+                    }
+                }
             }
             Button { adding = true } label: { Label("Add spool", systemImage: "plus") }.buttonStyle(.bordered)
         }
         .sheet(isPresented: $adding) { AddSpoolSheet() }
         .sheet(item: $editing) { EditSpoolSheet(spool: $0) }
+        .sheet(item: $detail) { spool in NavigationStack { SpoolDetails(spool: spool) } }
     }
 }
 
@@ -54,6 +65,8 @@ private struct AddSpoolSheet: View {
     @State private var color = Color.white
     @State private var grams = 1000.0
     @State private var profile = ""
+    @State private var vendor = ""
+    @State private var price = ""
 
     var body: some View {
         NavigationStack {
@@ -65,6 +78,8 @@ private struct AddSpoolSheet: View {
 
                 ColorPicker("Colour", selection: $color, supportsOpacity: false)
                 TextField("Optional Orca filament profile", text: $profile)
+                TextField("Vendor", text: $vendor)
+                TextField("Purchase price (optional)", text: $price).keyboardType(.decimalPad)
                 Stepper("Weight \(Int(grams)) g", value: $grams, in: 100...5000, step: 50)
             }
             .navigationTitle("New spool")
@@ -76,6 +91,9 @@ private struct AddSpoolSheet: View {
                                           colorHex: color.hexString, totalGrams: grams)
                         spool.printerID = store.selectedPrinter
                         spool.profile = profile.trimmingCharacters(in: .whitespacesAndNewlines)
+                        spool.vendor = vendor
+                        spool.price = Double(price.replacingOccurrences(of: ",", with: "."))
+                        spool.purchased = Date()
                         store.inventory.spools.append(spool)
                         dismiss()
                     }
@@ -95,6 +113,8 @@ private struct EditSpoolSheet: View {
     @State private var grams = ""
     @State private var k = ""
     @State private var tag = ""
+    @State private var vendor = ""
+    @State private var price = ""
     var body: some View {
         NavigationStack {
             Form {
@@ -103,6 +123,8 @@ private struct EditSpoolSheet: View {
                 TextField("Remaining grams", text: $grams).keyboardType(.decimalPad)
                 TextField("K value (optional)", text: $k).keyboardType(.decimalPad)
                 TextField("RFID tag (optional)", text: $tag)
+                TextField("Vendor", text: $vendor)
+                TextField("Purchase price", text: $price).keyboardType(.decimalPad)
                 Text("Editing remaining grams keeps it manual until you clear that field. RFID helps recognize the same spool across printers.")
                     .font(.footnote)
             }
@@ -114,6 +136,8 @@ private struct EditSpoolSheet: View {
                         store.inventory.spools[i].name = name
                         store.inventory.spools[i].profile = profile
                         store.inventory.spools[i].tagUID = tag
+                        store.inventory.spools[i].vendor = vendor
+                        store.inventory.spools[i].price = Double(price.replacingOccurrences(of: ",", with: "."))
                         if let value = Double(grams.replacingOccurrences(of: ",", with: ".")) {
                             store.inventory.spools[i].remainingGrams = max(0, min(store.inventory.spools[i].totalGrams, value))
                             store.inventory.spools[i].manualWeight = true
@@ -125,6 +149,8 @@ private struct EditSpoolSheet: View {
             }
             .onAppear {
                 name = spool.name; profile = spool.profile; tag = spool.tagUID
+                vendor = spool.vendor
+                if let value = spool.price { price = String(value) }
                 if spool.manualWeight { grams = String(format: "%.1f", spool.remainingGrams) }
                 if let value = spool.kValue { k = String(format: "%.3f", value) }
             }

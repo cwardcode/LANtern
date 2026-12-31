@@ -40,6 +40,9 @@ struct HistoryView: View {
                     if let preset = r.preset {
                         Button("Save preset") { store.savePreset(preset) }.tint(.accentGreen)
                     }
+                    if r.state == .finished, let preset = r.preset {
+                        Button("Reuse settings") { store.savePreset(preset) }.tint(.accentGreen)
+                    }
                     Button("Notes") { note = r }
                 }
             }
@@ -211,6 +214,7 @@ struct ImportView: View {
     @State private var profiles: [String] = []
     @State private var selectedPreset: UUID?
     @State private var saving = false
+    @State private var selectedSpool: UUID?
     @State private var painting = false
     @State private var painted: Data?
     @State private var paintCount = 1
@@ -261,11 +265,17 @@ struct ImportView: View {
                         })).sorted(), id: \.self) { Text($0.replacingOccurrences(of: " @BBL X1C", with: "")).tag($0) }
                     }
                     if !store.scopedInventory.spools.isEmpty {
-                        Picker("Library filament", selection: Binding(get: { store.scopedInventory.spools.first(where: { $0.profile == filament })?.id },
+                        Picker("Library filament", selection: Binding(get: { selectedSpool },
                                                                      set: { id in
                             if let spool = store.scopedInventory.spools.first(where: { $0.id == id }) {
+                                selectedSpool = id
                                 material = spool.material
                                 filament = spool.profile.isEmpty ? PrintView.profile(for: spool.material) : spool.profile
+                            }
+                            if let file, let success = store.lastSuccessful(model?.title ?? file.deletingPathExtension().lastPathComponent) {
+                                Button("Use last successful settings") {
+                                    if let preset = success.preset { apply(preset) }
+                                }.buttonStyle(.bordered)
                             }
                         })) {
                             Text("Use profile above").tag(Optional<UUID>.none)
@@ -488,6 +498,9 @@ struct ImportView: View {
             store.rememberSlice(j)
             mapping = FilamentMapper.suggest(needed: j.filamentInfo, trays: trays)
             if mapping.isEmpty { mapping = [trays.first?.id ?? PrinterCommand.externalSpool] }
+            if let selectedSpool, let spool = store.scopedInventory.spools.first(where: { $0.id == selectedSpool }),
+               let slot = spool.slot, let i = j.filamentInfo.firstIndex(where: { $0.type == spool.material }),
+               mapping.indices.contains(i) { mapping[i] = slot }
             status = "Sliced \(member.isEmpty ? name : member)"
         } catch let ProxyClient.ProxyError.chooseFile(names) {
             status = nil

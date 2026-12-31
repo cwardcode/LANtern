@@ -165,4 +165,18 @@ final class LibraryTests: XCTestCase {
         inv.merge(duplicate.id, into: inv.spools[0].id)
         XCTAssertEqual(inv.spools.count, 1)
     }
+
+    func testLiveAMSFieldsIncludeBrandWeightAndEmptyState() {
+        var status = PrinterStatus()
+        status.apply(report: ["print": ["ams": ["ams": [["id": "0", "tray": [
+            ["id": "0", "state": 11, "tray_type": "PLA", "tray_sub_brands": "PLA Basic", "tray_weight": "250", "remain": 1],
+            ["id": "1", "state": 0]
+        ]]]]]])
+        let trays = status.ams.flatMap(\.trays)
+        XCTAssertEqual(trays[0].name, "PLA Basic")
+        XCTAssertEqual(trays[0].spoolWeight, 250)
+        XCTAssertEqual(trays[1].state, 0)
+        var inv = Inventory(); inv.syncDetected(trays, printer: UUID())
+        XCTAssertEqual(inv.spools.first?.totalGrams, 250)
+    }
 }

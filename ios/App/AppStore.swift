@@ -67,7 +67,7 @@ final class AppStore: ObservableObject {
     }
     var scopedInventory: Inventory {
         var scoped = inventory
-        scoped.spools = scoped.spools.filter { $0.printerID == selectedPrinter || $0.printerID == nil && selectedPrinter == printers.first?.id }
+        scoped.spools = scoped.spools.filter { !$0.archived && ($0.printerID == selectedPrinter || $0.printerID == nil && selectedPrinter == printers.first?.id) }
         return scoped
     }
 
@@ -214,8 +214,20 @@ final class AppStore: ObservableObject {
             }
             if let i = inventory.spools.firstIndex(where: { $0.id == id }) {
                 inventory.spools[i].printerID = selectedPrinter; inventory.spools[i].slot = slot
+                inventory.event(id, selectedPrinter, slot, slot == nil ? "Marked not loaded" : "Assigned to slot")
             }
         }
+
+    func markSpoolEmpty(_ id: UUID) {
+        if let i = inventory.spools.firstIndex(where: { $0.id == id }) {
+            inventory.spools[i].remainingGrams = 0; inventory.spools[i].manualWeight = true
+            inventory.event(id, inventory.spools[i].printerID, inventory.spools[i].slot, "Marked empty")
+        }
+    }
+
+    func lastSuccessful(_ title: String) -> PrintRecord? {
+        history.first { $0.title == title && $0.state == .finished && $0.preset != nil }
+    }
 
         func addQueue(_ item: QueueItem) { queue.append(item); saveQueue() }
         func removeQueue(_ id: UUID) { queue.removeAll { $0.id == id }; saveQueue() }

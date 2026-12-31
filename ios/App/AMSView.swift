@@ -12,6 +12,7 @@ struct AMSView: View {
     @EnvironmentObject var store: AppStore
     @State private var editing: AMSTray?
     @State private var dryingUnit: Int?
+    @State private var replacement: SpoolReplacement?
 
     var body: some View {
         NavigationStack {
@@ -57,6 +58,9 @@ struct AMSView: View {
                         }
                     }
                     InventoryCard()
+                    if let pending = store.inventory.replacements.first(where: { $0.printer == store.selectedPrinter }) {
+                        Button("Review filament replacement") { replacement = pending }.buttonStyle(.borderedProminent)
+                    }
                     if let active = store.status.ams.flatMap(\.trays).first(where: { $0.id == store.status.activeTray }) {
                         Label("Active: AMS \(active.amsId + 1) slot \(active.trayId + 1) · \(active.type)", systemImage: "checkmark.circle")
                             .font(.footnote).foregroundStyle(Color.accentGreen)
@@ -81,6 +85,7 @@ struct AMSView: View {
             .screenBackground()
             .navigationTitle("Filament")
             .sheet(item: $editing) { TrayEditor(tray: $0) }
+            .sheet(item: $replacement) { item in ReplacementSheet(replacement: item) }
             .sheet(item: Binding(get: { dryingUnit.map { DryingUnit(id: $0) } }, set: { dryingUnit = $0?.id })) { DryingSheet(unit: $0.id) }
         }
     }

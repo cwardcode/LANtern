@@ -14,6 +14,8 @@ public struct AMSTray: Equatable, Identifiable, Sendable {
     public var tagUID: String = ""
     public var trayUUID: String = ""
     public var name: String = ""
+    public var spoolWeight: Double?
+    public var state: Int?
     /// LANtern currently implements flat mapping and load commands for standard AMS units only.
     public var supportsLegacyMapping: Bool { (0...3).contains(amsId) && (0...3).contains(trayId) }
 }
@@ -256,7 +258,8 @@ public struct PrinterStatus: Equatable, Sendable {
             tempMax: int(t["nozzle_temp_max"]) ?? 0,
             kValue: double(t["k"]) ?? double(t["k_value"]),
             tagUID: Self.identifier(t["tag_uid"]), trayUUID: Self.identifier(t["tray_uuid"]),
-            name: (t["tray_name"] as? String ?? t["filament_name"] as? String ?? "")
+            name: (t["tray_name"] as? String ?? t["filament_name"] as? String ?? t["tray_sub_brands"] as? String ?? ""),
+            spoolWeight: double(t["tray_weight"]), state: int(t["state"])
         )
     }
 
