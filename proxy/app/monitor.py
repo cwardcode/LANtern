@@ -172,8 +172,9 @@ class Monitor:
         c.loop_forever(retry_first_connection=True)
 
     def _on_connect(self, client, userdata, flags, rc, props=None):
-        self.connected = rc == 0
+        self.connected = getattr(rc, "value", rc) == 0
         self.error = "" if self.connected else "MQTT connection refused"
+        if not self.connected: return
         client.subscribe(f"device/{self.serial}/report")
         client.publish(f"device/{self.serial}/request",
                        json.dumps({"pushing": {"sequence_id": "0", "command": "pushall"}}))

@@ -16,7 +16,7 @@ LANtern is designed for Bambu printers in **LAN-only mode with Developer Mode on
 
 ## Safety
 
-Never start, resume, heat or move a printer without supervision when testing a new command. LANtern never automatically starts a queued job or powers a printer off. SD deletion and rename require explicit actions. The proxy uses FTPS certificate pinning; the phone MQTT client currently accepts the printer’s self-signed certificate, so use a trusted LAN.
+Never start, resume, heat or move a printer without supervision when testing a new command. LANtern never automatically starts a queued job or powers a printer off. SD deletion and rename require explicit actions. The proxy uses FTPS certificate pinning and the phone MQTT client pins the printer’s self-signed certificate on first use; reset a pin only after verifying an intentional certificate change. Use a trusted LAN.
 
 ## Sources
 

@@ -133,6 +133,30 @@ def test_archive_expansion_is_bounded(tmp_path, monkeypatch):
     assert e.value.status_code == 413
 
 
+def test_readiness_reports_missing_slicer(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "ORCA_BIN", str(tmp_path / "missing"))
+    monkeypatch.setattr(config, "ORCA_PROFILES", tmp_path)
+    response = TestClient(app).get("/ready")
+    assert response.status_code == 200
+    assert response.json()["ok"] is False and response.json()["profiles"] is True
+
+
+def test_monitor_accepts_paho_v2_reason_code():
+    from app import monitor
+    from paho.mqtt.reasoncodes import ReasonCode
+    from paho.mqtt.packettypes import PacketTypes
+    watcher = monitor.Monitor("127.0.0.1", "ABC", "x", push=False)
+    class Client:
+        def __init__(self): self.calls = []
+        def subscribe(self, topic): self.calls.append(topic)
+        def publish(self, topic, payload): self.calls.append(topic)
+    client = Client()
+    watcher._on_connect(client, None, None, ReasonCode(PacketTypes.CONNACK, "Success"))
+    assert watcher.connected and len(client.calls) == 2
+    watcher._on_connect(client, None, None, ReasonCode(PacketTypes.CONNACK, "Not authorized"))
+    assert not watcher.connected and len(client.calls) == 2
+
+
 def test_color_cache_changes_and_cli_flags(tmp_path, monkeypatch):
     src = tmp_path / "a.stl"; src.write_bytes(stl())
     key = jobs.cache_key(src, "M", "P", ["A", "A"], {}, colors=["#FFFFFF", "#FF0000"])

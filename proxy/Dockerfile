@@ -20,7 +20,7 @@ RUN set -e; \
     if [ -z "${ORCA_SHA256}" ] && [ "${ORCA_VERSION}" = "2.5.5" ]; then case "${TARGETARCH:-amd64}" in arm64) ORCA_SHA256=7ab490c9a528a418dfbc894c34e933bf6d0678f3277bfc2f313d81507b1c1367 ;; *) ORCA_SHA256=9b54233d2d9bea7f670a5a80db4b4c27c8368e9f07950832caf476ea811586d6 ;; esac; fi; \
     if [ -z "${ORCA_SHA256}" ]; then echo "Set ORCA_SHA256 for this release" >&2; exit 1; fi; echo "${ORCA_SHA256}  /tmp/orca.AppImage" | sha256sum -c -; \
     chmod +x /tmp/orca.AppImage; cd /opt; /tmp/orca.AppImage --appimage-extract >/dev/null; \
-    mv squashfs-root orca; rm /tmp/orca.AppImage
+    mv squashfs-root orca; chmod -R a+rX /opt/orca; rm /tmp/orca.AppImage
 
 # The AppImage ships profiles in a packed format; fetch the plain JSON ones from the same release tag.
 RUN git clone -q --depth 1 --branch "v${ORCA_VERSION}" --filter=blob:none --sparse \

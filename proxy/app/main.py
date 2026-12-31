@@ -6,6 +6,7 @@ import itertools
 import ipaddress
 import json
 import logging
+import os
 import httpx
 import re
 import secrets
@@ -73,8 +74,9 @@ def health():
 def ready():
     checks = {serial: {"connected": watcher.connected, "fresh": watcher.received is not None and time.time() - watcher.received < 120,
                        "error": watcher.error} for serial, watcher in monitor.MONITORS.items()}
-    return {"ok": Path(config.ORCA_BIN).exists() and config.ORCA_PROFILES.exists(), "slicer": Path(config.ORCA_BIN).exists(),
-            "profiles": config.ORCA_PROFILES.exists(), "monitors": checks, "jobs": len(jobs.JOBS)}
+    slicer_ok = os.access(config.ORCA_BIN, os.R_OK | os.X_OK)
+    profiles_ok = os.access(config.ORCA_PROFILES, os.R_OK | os.X_OK)
+    return {"ok": slicer_ok and profiles_ok, "slicer": slicer_ok, "profiles": profiles_ok, "monitors": checks, "jobs": len(jobs.JOBS)}
 
 
 class PushRegistration(BaseModel):
