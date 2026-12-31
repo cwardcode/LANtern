@@ -97,6 +97,55 @@ Needs a paid Apple Developer account and the monitor settings above (`PRINTER_*`
 
 Updates are sent at most every 30 seconds, plus on state changes. Starting an activity remotely needs iOS 17.2 or later.
 
+To send a **test alert to an existing Live Activity** while a print is active, open LANtern on the iPhone
+first so it registers an update token, then run this from `~/lantern` on the server:
+
+```bash
+docker compose exec -T lantern-proxy python - <<'PY'
+import json, ssl, threading, time
+from pathlib import Path
+import httpx, jwt
+import paho.mqtt.client as mqtt
+from app import apns, config, monitor
+
+ready, state = threading.Event(), {}
+c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
+c.username_pw_set("bblp", config.PRINTER_CODE)
+c.tls_set(cert_reqs=ssl.CERT_NONE)
+c.tls_insecure_set(True)
+def connected(c, *_):
+    c.subscribe(f"device/{config.PRINTER_SERIAL}/report")
+    c.publish(f"device/{config.PRINTER_SERIAL}/request",
+              json.dumps({"pushing": {"sequence_id": "0", "command": "pushall"}}))
+def received(c, _, msg):
+    try: monitor.merge_report(state, json.loads(msg.payload))
+    except ValueError: return
+    if state.get("gcode_state") and "mc_percent" in state and "layer_num" in state: ready.set()
+c.on_connect, c.on_message = connected, received
+c.connect(config.PRINTER_IP, 8883); c.loop_start()
+ready.wait(12); c.disconnect(); c.loop_stop()
+if not ready.is_set() or state.get("gcode_state") not in ("PREPARE", "RUNNING", "PAUSE"):
+    raise SystemExit("No active print with complete status; no push sent.")
+if not apns.enabled() or not apns.tokens("update"):
+    raise SystemExit("APNs disabled or no Live Activity update token; no push sent.")
+key = jwt.encode({"iss": config.APNS_TEAM_ID, "iat": int(time.time())},
+                 Path(config.APNS_KEY_FILE).read_text(), algorithm="ES256",
+                 headers={"kid": config.APNS_KEY_ID})
+host = "api.sandbox.push.apple.com" if config.APNS_SANDBOX else "api.push.apple.com"
+headers = {"authorization": f"bearer {key}", "apns-push-type": "liveactivity",
+           "apns-topic": f"{config.APNS_BUNDLE_ID}.push-type.liveactivity", "apns-priority": "10"}
+body = apns.payload("update", state)
+body["aps"]["alert"] = {"title": "LANtern test", "body": "APNs is working if you see this."}
+with httpx.Client(http2=True, timeout=15) as http:
+    r = http.post(f"https://{host}/3/device/{apns.tokens('update')[-1]}", headers=headers, json=body)
+    print(f"Apple HTTP {r.status_code}", r.text.strip() or "accepted")
+PY
+```
+
+`Apple HTTP 200 accepted` means Apple accepted the request, not that the phone displayed it. A `410`
+or `400 BadDeviceToken` means the token is stale; reopen LANtern while a print is active to register
+a fresh one. This test only reads printer status and sends a push; it does not start, pause, or stop a print.
+
 #### Optional: use LANtern away from home (Tailscale)
 The app talks to the printer and proxy by their LAN addresses, so a VPN into your network is enough; no app
 settings change and nothing is exposed to the internet.
