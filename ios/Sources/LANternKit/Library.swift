@@ -40,10 +40,13 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
     public var captures: [Capture] = []
     public var lastTelemetry: Date?
     public var recoveryNote: String?
+    public var lastSent: Date?
+    public var requestSent = false
+    public var brokerAcknowledged = false
 
     enum CodingKeys: String, CodingKey {
         case id, date, title, source, sdPath, md5, thumbnail, filaments, plate, state, started, ended, progress, reason
-        case sequenceID, spoolIDs, deductedGrams, usageOverride, preset, mapping, printerID, cost, notes, uploadConfirmed, photos, modelID, quality, captures, lastTelemetry, recoveryNote
+        case sequenceID, spoolIDs, deductedGrams, usageOverride, preset, mapping, printerID, cost, notes, uploadConfirmed, photos, modelID, quality, captures, lastTelemetry, recoveryNote, lastSent, requestSent, brokerAcknowledged
     }
 
     public init(from decoder: Decoder) throws {
@@ -71,6 +74,9 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
         captures = try c.decodeIfPresent([Capture].self, forKey: .captures) ?? []
         lastTelemetry = try c.decodeIfPresent(Date.self, forKey: .lastTelemetry)
         recoveryNote = try c.decodeIfPresent(String.self, forKey: .recoveryNote)
+        lastSent = try c.decodeIfPresent(Date.self, forKey: .lastSent)
+        requestSent = try c.decodeIfPresent(Bool.self, forKey: .requestSent) ?? (state != nil && state != .unconfirmed)
+        brokerAcknowledged = try c.decodeIfPresent(Bool.self, forKey: .brokerAcknowledged) ?? false
     }
 
     public init(date: Date = Date(), title: String, source: String, sdPath: String, md5: String,
@@ -81,7 +87,7 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
 
     public var stateLabel: String {
         switch state {
-        case .submitted: return uploadConfirmed ? "Uploaded; request sent" : "Request sent"
+        case .submitted: return !requestSent ? "Upload confirmed; request not sent" : (brokerAcknowledged ? "Sent; waiting for printer" : "Request queued; waiting for MQTT")
         case .accepted: return "Accepted; waiting for printer"
         case .preparing: return "Preparing"
         case .running: return "Printing"
@@ -142,15 +148,21 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
     }
 
     public mutating func timeout(now: Date = Date()) {
-        if state == .submitted || state == .accepted, now.timeIntervalSince(date) >= 30 {
+        if state == .submitted || state == .accepted, now.timeIntervalSince(lastSent ?? date) >= 30 {
             state = .unconfirmed
         }
+    }
+
+    public func sameAttempt(as other: PrintRecord) -> Bool {
+        printerID == other.printerID && sdPath == other.sdPath && md5 == other.md5 && (plate ?? 1) == (other.plate ?? 1)
     }
 
     public mutating func retry() {
         id = UUID(); date = Date(); state = nil; started = nil; ended = nil; progress = 0
         reason = nil; sequenceID = nil; deductedGrams = []; usageOverride = nil
         quality = nil; captures = []; photos = []; notes = ""; lastTelemetry = nil; recoveryNote = nil
+        lastSent = nil; requestSent = false
+        brokerAcknowledged = false
     }
 }
 
@@ -209,7 +221,10 @@ public struct Library: Codable, Equatable, Sendable {
             if r.state == nil { history.removeAll { $0.state == nil && $0.sdPath == r.sdPath && $0.md5 == r.md5 && ($0.plate ?? 1) == (r.plate ?? 1) } }
             history.insert(r, at: 0)
         }
-        if history.count > Self.historyLimit { history.removeLast(history.count - Self.historyLimit) }
+        if history.count > Self.historyLimit {
+            for i in history.indices.reversed() where history.count > Self.historyLimit && (history[i].terminal || history[i].state == nil) { history.remove(at: i) }
+            if history.count > Self.historyLimit { history.removeLast(history.count - Self.historyLimit) }
+        }
     }
 
     public mutating func update(_ r: PrintRecord) { record(r) }
@@ -351,10 +366,12 @@ public struct Inventory: Codable, Equatable, Sendable {
                    existing.archived && existing.matches(tray) { continue }
                 continue
             }
-            let identity = spools.firstIndex(where: {
-                (!$0.tagUID.isEmpty && !tray.tagUID.isEmpty && $0.tagUID == tray.tagUID) ||
-                (!$0.trayUUID.isEmpty && !tray.trayUUID.isEmpty && $0.trayUUID == tray.trayUUID)
-            })
+            let identities = spools.indices.filter {
+                (!spools[$0].tagUID.isEmpty && spools[$0].tagUID == tray.tagUID) ||
+                (!spools[$0].trayUUID.isEmpty && spools[$0].trayUUID == tray.trayUUID)
+            }
+            if identities.count > 1 && !identities.contains(where: { spools[$0].printerID == printer && spools[$0].slot == tray.id }) { continue }
+            let identity = identities.first(where: { spools[$0].printerID == printer && spools[$0].slot == tray.id }) ?? identities.first
             let found = identity ?? spools.firstIndex(where: {
                 guard $0.printerID == printer || $0.printerID == nil else { return false }
                 if !$0.tagUID.isEmpty && !tray.tagUID.isEmpty && $0.tagUID != tray.tagUID { return false }
@@ -498,13 +515,54 @@ public struct JSONFile<T: Codable> {
     public init(_ url: URL) { self.url = url }
 
     public func load(default value: T) -> T {
-        guard let d = try? Data(contentsOf: url), let v = try? JSONDecoder().decode(T.self, from: d) else { return value }
-        return v
+        do { return try loadChecked(default: value) }
+        catch { NSLog("LANtern: couldn't load %@: %@", url.lastPathComponent, String(describing: error)); return value }
     }
 
     public func save(_ value: T) {
+        do { try saveChecked(value) }
+        catch { NSLog("LANtern: couldn't save %@: %@", url.lastPathComponent, String(describing: error)) }
+    }
+
+    public func loadChecked(default value: T) throws -> T {
+        guard FileManager.default.fileExists(atPath: url.path) else { return value }
+        let data = try Data(contentsOf: url)
+        do { return try JSONDecoder().decode(T.self, from: data) }
+        catch {
+            let copy = url.appendingPathExtension("corrupt")
+            if !FileManager.default.fileExists(atPath: copy.path) { try data.write(to: copy, options: .atomic) }
+            throw error
+        }
+    }
+
+    public func saveChecked(_ value: T) throws {
         let enc = JSONEncoder()
         enc.outputFormatting = [.sortedKeys]
-        if let d = try? enc.encode(value) { try? d.write(to: url, options: .atomic) }
+        let data = try enc.encode(value)
+        if FileManager.default.fileExists(atPath: url.path) {
+            let old = try Data(contentsOf: url)
+            do { _ = try JSONDecoder().decode(T.self, from: old) }
+            catch { throw StorageError.corrupt(url.lastPathComponent) }
+            try old.write(to: url.appendingPathExtension("previous"), options: .atomic)
+        }
+        try data.write(to: url, options: .atomic)
+    }
+
+    public func recover(_ value: T) throws {
+        if FileManager.default.fileExists(atPath: url.path) {
+            let old = try Data(contentsOf: url)
+            let copy = url.appendingPathExtension("corrupt")
+            if !FileManager.default.fileExists(atPath: copy.path) { try old.write(to: copy, options: .atomic) }
+        }
+        let data = try JSONEncoder().encode(value)
+        try data.write(to: url, options: .atomic)
+    }
+
+    public enum StorageError: LocalizedError {
+        case corrupt(String)
+        public var errorDescription: String? {
+            if case let .corrupt(file) = self { return "\(file) is corrupt. The original is preserved; restore a backup before overwriting it." }
+            return nil
+        }
     }
 }

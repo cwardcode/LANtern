@@ -1,6 +1,8 @@
 import asyncio
 import json
+import os
 import shutil
+import signal
 import zipfile
 from pathlib import Path
 
@@ -66,12 +68,15 @@ async def slice_model(model: Path, outdir: Path, machine: str, process: str, fil
         *(["--filament-colour", ";".join(colors)] if colors else []),
         str(await asyncio.to_thread(sanitize_3mf, model, work / model.name)),
     ]
-    proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+    proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, start_new_session=True)
     try:
         log, _ = await asyncio.wait_for(proc.communicate(), timeout=config.SLICE_TIMEOUT)
-    except asyncio.TimeoutError:
-        proc.kill()
-        raise SliceError("Slicing timed out")
+    except (asyncio.TimeoutError, asyncio.CancelledError) as error:
+        try: os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError: pass
+        await proc.communicate()
+        if isinstance(error, asyncio.TimeoutError): raise SliceError("Slicing timed out") from error
+        raise
     result = outdir / out_name
     if proc.returncode != 0 or not result.exists():
         tail = log.decode(errors="replace")[-800:]

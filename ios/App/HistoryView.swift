@@ -549,6 +549,7 @@ struct ImportView: View {
             status = "Uploading to printer…"
             let up = try await proxy.upload(jobId: job.id, printerIP: ip, accessCode: code)
             guard printer == store.selectedPrinter, ip == store.printerIP else { status = "Printer changed; review the file again before starting."; return }
+            guard preflightOK(job) else { status = "Printer status changed during upload; review preflight before starting."; return }
             var record = PrintRecord(title: job.title, source: model?.provider ?? "import", sdPath: up.remoteName,
                                      md5: up.md5, thumbnail: model?.thumbnail, filaments: job.filamentInfo, plate: job.plate)
             record.preset = preset

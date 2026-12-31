@@ -1,5 +1,15 @@
 import Foundation
 
+public enum PrinterTopic {
+    public static func serial(_ topic: String) -> String? {
+        let parts = topic.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 3, parts[0] == "device", parts[2] == "report" else { return nil }
+        let serial = String(parts[1])
+        guard serial.range(of: "^[A-Za-z0-9_-]{1,64}$", options: .regularExpression) != nil else { return nil }
+        return serial
+    }
+}
+
 public struct AMSTray: Equatable, Identifiable, Sendable {
     public var id: Int            // global slot index: amsId * 4 + trayId
     public var amsId: Int
@@ -85,6 +95,8 @@ public struct PrinterStatus: Equatable, Sendable {
     public var upgradeProgress = 0
     public var bedType = ""
     public var telemetry = false
+    public var amsReceived: Date?
+    public var temperaturesReceived: Date?
 
     public static let telemetryKeys = ["gcode_state", "mc_percent", "mc_remaining_time", "subtask_name", "layer_num", "total_layer_num", "stg_cur"]
 
@@ -140,6 +152,8 @@ public struct PrinterStatus: Equatable, Sendable {
         guard let p = report["print"] as? [String: Any] else { return }
         percentReported = Self.int(p["mc_percent"]) != nil
         telemetry = Self.telemetryKeys.contains(where: { p[$0] != nil })
+        if p["ams"] != nil { amsReceived = Date() }
+        if ["nozzle_temper", "bed_temper", "chamber_temper"].contains(where: { p[$0] != nil }) { temperaturesReceived = Date() }
         command = p["command"] as? String
         if let v = p["sequence_id"] { sequenceID = "\(v)" } else { sequenceID = nil }
         if let v = p["result"] { commandResult = "\(v)" } else { commandResult = nil }

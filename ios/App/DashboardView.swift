@@ -22,6 +22,11 @@ struct DashboardView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    if let error = store.saveError {
+                        Card(title: "Saved data needs attention", icon: "exclamationmark.triangle") {
+                            Text(error).font(.footnote).foregroundStyle(.orange)
+                        }
+                    }
                     if !store.connected { connectionBanner }
                     if store.printers.count > 1 {
                         Card(title: "Printers", icon: "printer.fill") {
@@ -59,7 +64,7 @@ struct DashboardView: View {
                             }
                         }
                     }
-                    CameraCard()
+                    CameraCard().id(store.selectedPrinter)
                     temperatureCard
                     controlsCard
                     optionsLink

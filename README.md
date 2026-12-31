@@ -89,23 +89,27 @@ cp .env.example .env     # edit; see below
 docker compose up -d --build
 curl http://localhost:8787/health
 ```
+Generate a proxy token with `openssl rand -hex 32` and put it in `.env` and the iPhone’s Settings.
 `.env` options:
 
 | Variable | Purpose |
 |---|---|
-| `LANTERN_TOKEN` | Shared secret the app sends (recommended). Leave empty to disable auth. |
+| `LANTERN_TOKEN` | Required shared secret for the app. Generate a random token and enter the same value in iPhone Settings. |
+| `ALLOW_UNAUTHENTICATED` | Defaults to `false`. Set `true` only for a trusted, isolated LAN if you intentionally want to disable auth. |
+| `PRINTER_TARGETS` | Optional comma-separated printer IPs/hostnames; otherwise only private LAN IPs are accepted. Explicit entries are an allowlist exception. |
+| `SLICER_CONCURRENCY`, `MAX_JOB_COUNT`, `MAX_CACHE_MB`, `MAX_JOURNAL_MB`, `MAX_ZIP_MB` | Resource limits; defaults `2`, `50`, `1024`, `256`, `500`. The cache limit also bounds completed job directories. |
 | `THINGIVERSE_TOKEN` | Enables Thingiverse ([app token](https://www.thingiverse.com/developers)) |
 | `MYMINIFACTORY_KEY` | Enables MyMiniFactory ([API key](https://www.myminifactory.com/settings/developer)) |
 | `CULTS3D_USER`, `CULTS3D_KEY` | Enables experimental Cults3D search (your username and an [API key](https://cults3d.com/en/api/keys)); download on Cults3D and import the file |
 | `PRINTERS_JSON` | Optional JSON list of extra printers for the same proxy: `[{ "ip": "192.168.1.51", "serial": "SERIAL", "code": "ACCESSCODE", "name": "Second printer" }]`. The primary `PRINTER_*` values remain optional; extra monitors support notifications/HA and scoped Live Activity push. |
 
 Printables and MakerWorld need no key. `/health` lists the enabled providers. The first build downloads OrcaSlicer
-and takes several minutes. Do not expose port 8787 to the internet; the camera URL carries the access code.
+and takes several minutes. `/ready` reports slicer/profile availability and monitor connection/freshness. Do not expose port 8787 to the internet; the camera URL carries the access code. Docker disables access logs so query credentials are not written to logs.
 On first contact the proxy pins the printer's TLS certificate in the `lantern-data` volume
 (`printer_pins.json`); delete the entry if you reset the printer.
-The iPhone MQTT client currently accepts the printer's self-signed certificate without pinning;
-use only a trusted LAN. The proxy uses HTTP by default, so credentials and tokens are visible to
-other devices on the network path.
+The iPhone MQTT client pins the printer's self-signed certificate on first use; reset the pin in Settings only after verifying an intentional certificate change. The proxy uses HTTP by default, so credentials and tokens are visible to other devices on the network path.
+The proxy runs as a non-root user. If upgrading an existing named volume owned by root, run
+`docker compose run --rm --user root --entrypoint chown lantern-proxy lantern:lantern /data` once before starting the updated service.
 
 #### Optional: notifications while the app is closed, and Home Assistant
 Set these in `.env` (then `docker compose up -d`). The proxy then connects to the printer itself:
@@ -287,7 +291,7 @@ Settings tab:
 
 **Runout and maintenance:** The Filament and Printer tabs suggest loaded compatible AMS backups and flag a runout pause. LANtern does not silently change a running job's filament mapping. Follow the printer's refill prompt before resuming. Add per-printer maintenance reminders in Settings → Printer care and mark them done when completed.
 
-**Diagnostics and backups:** Settings → Diagnostics runs read-only checks for proxy reachability/authentication, printer MQTT freshness, SD-card access, camera and APNs; it can copy redacted results. Settings → Backup & restore exports printers, presets, queues, local model files, inventory, costs and maintenance. Credentials are excluded; re-enter access codes and proxy tokens after restoring. The backup can be large when it includes model files.
+**Diagnostics and backups:** Settings → Diagnostics runs read-only checks for proxy reachability/authentication, printer MQTT freshness, SD-card access, camera and APNs; it can copy redacted results. Settings → Backup & restore exports printers, presets, queues, local model files, inventory, costs, maintenance, print history and journal photos. Credentials are excluded; re-enter access codes and proxy tokens after restoring. The backup can be large when it includes model files and photos. Corrupt data is preserved as `.corrupt`; restore a valid backup rather than overwriting it.
 
 **Print handoff:** In Files → Queue, open a job and confirm the bed is clear, correct plate installed, filament checked and printer selected before reviewing the file. The queue still never starts automatically. Before starting a sliced job, incompatible, empty, missing or zero-percent mapped AMS slots are flagged and block sending; an unreported external spool is a warning to verify manually.
 
@@ -347,6 +351,7 @@ Timelapse: enable *Timelapse* before printing, then play the video from **Files 
 ```
 cd proxy && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && .venv/bin/pytest
 cd ios && swift test          # LANternKit (protocol, parsing, AMS mapping, client)
+cd ios && bash scripts/smoke.sh # Simulator tab smoke test; uses fictional demo data
 ```
 The SwiftUI app target only builds on macOS/Xcode. Layout: `proxy/app` (FastAPI, providers, slicer, FTPS),
 `ios/Sources/LANternKit` (testable core), `ios/App` (views).

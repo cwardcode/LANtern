@@ -8,6 +8,7 @@ struct SettingsView: View {
     @State private var found: [String] = []
     @State private var exporting = false
     @State private var document: BackupFile?
+    @State private var resetPin = false
     @AppStorage("quietHours") private var quietHours = false
     @AppStorage("alertsFinished") private var alertsFinished = true
     @AppStorage("alertsFailed") private var alertsFailed = true
@@ -41,6 +42,8 @@ struct SettingsView: View {
                             .foregroundStyle(store.connected ? Color.accentGreen : .secondary)
                         Text(store.selectedPrinter.map { store.health($0) } ?? "Not connected")
                     }
+                    if let date = store.status.amsReceived { Text("AMS last reported: \(date.formatted(date: .omitted, time: .shortened))").font(.caption) }
+                    if let date = store.status.temperaturesReceived { Text("Temperatures last reported: \(date.formatted(date: .omitted, time: .shortened))").font(.caption) }
                 }
                 Section {
                     if let id = store.selectedPrinter, let i = store.printers.firstIndex(where: { $0.id == id }) {
@@ -66,9 +69,9 @@ struct SettingsView: View {
                 }
                 Section {
                     TextField("URL", text: $store.proxyURL).textInputAutocapitalization(.never).keyboardType(.URL)
-                    SecureField("API token (optional)", text: $store.proxyToken)
+                    SecureField("API token", text: $store.proxyToken)
                 } header: { Text("Slicing proxy") } footer: {
-                    Text("The LANtern Docker service on your home server.")
+                    Text("The LANtern Docker service on your home server. Set the same token here and in the proxy .env file.")
                 }
                 Section("Costs") {
                     Stepper("Filament: \(store.costs.filamentPerKg, specifier: "%.2f") per kg", value: $store.costs.filamentPerKg, in: 0...200, step: 1)
@@ -114,10 +117,18 @@ struct SettingsView: View {
                 }
                 Section {
                     Button("Save & reconnect") { store.saveSettings(); store.connect() }.fontWeight(.semibold)
+                    Button("Reset printer certificate pin") { resetPin = true }.disabled(store.printerIP.isEmpty)
                     if let e = store.saveError ?? store.lastError { Text(e).foregroundStyle(.red).font(.footnote) }
                 }
             }
             .navigationTitle("Settings")
+            .confirmationDialog("Reset this printer’s certificate pin?", isPresented: $resetPin, titleVisibility: .visible) {
+                Button("Reset pin", role: .destructive) {
+                    guard !store.printerIP.isEmpty else { return }
+                    _ = Keychain.set("printerPin.\(store.printerIP)", "")
+                    store.connect()
+                }
+            } message: { Text("Only reset after verifying an intentional printer certificate change.") }
             .fileExporter(isPresented: $exporting, document: document, contentType: .json, defaultFilename: "LANtern-printer") { _ in }
         }
     }

@@ -32,7 +32,8 @@ def _check_pin(host: str, der: bytes) -> None:
         known = pins.get(host)
         if known is None:
             pins[host] = fp
-            _pins_file().write_text(json.dumps(pins))
+            tmp = _pins_file().with_suffix(".tmp")
+            tmp.write_text(json.dumps(pins)); tmp.replace(_pins_file())
         elif known != fp:
             raise CertificateChanged(
                 f"Printer certificate for {host} changed; delete its entry in printer_pins.json if this is expected"

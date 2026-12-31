@@ -45,6 +45,13 @@ APNS_BUNDLE_ID = os.getenv("APNS_BUNDLE_ID") or "com.cwardcode.lantern"
 APNS_SANDBOX = os.getenv("APNS_SANDBOX", "true").lower() not in ("false", "0", "no")  # true for Xcode installs
 SLICE_TIMEOUT = int(os.getenv("SLICE_TIMEOUT", "600"))
 MAX_DOWNLOAD_BYTES = int(os.getenv("MAX_DOWNLOAD_MB", "200")) * 1024 * 1024
+MAX_ZIP_BYTES = int(os.getenv("MAX_ZIP_MB", "500")) * 1024 * 1024
+MAX_JOB_COUNT = int(os.getenv("MAX_JOB_COUNT", "50"))
+MAX_CACHE_BYTES = int(os.getenv("MAX_CACHE_MB", "1024")) * 1024 * 1024
+MAX_JOURNAL_BYTES = int(os.getenv("MAX_JOURNAL_MB", "256")) * 1024 * 1024
+SLICER_CONCURRENCY = int(os.getenv("SLICER_CONCURRENCY", "2"))
+PRINTER_TARGETS = [s.strip() for s in os.getenv("PRINTER_TARGETS", "").split(",") if s.strip()]
+ALLOW_UNAUTHENTICATED = os.getenv("ALLOW_UNAUTHENTICATED", "false").lower() in ("true", "1", "yes")
 
 DEFAULT_BED_TYPE = os.getenv("DEFAULT_BED_TYPE", "Textured PEI Plate")
 DEFAULT_MACHINE = os.getenv("DEFAULT_MACHINE", "Bambu Lab X1 Carbon 0.4 nozzle")

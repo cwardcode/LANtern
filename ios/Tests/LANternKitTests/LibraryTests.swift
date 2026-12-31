@@ -2,6 +2,42 @@ import XCTest
 @testable import LANternKit
 
 final class LibraryTests: XCTestCase {
+    func testCorruptStorageIsPreservedAndExplicitRecoveryWorks() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("storage-\(UUID()).json")
+        defer { for p in [url, url.appendingPathExtension("corrupt"), url.appendingPathExtension("previous")] { try? FileManager.default.removeItem(at: p) } }
+        let file = JSONFile<Library>(url)
+        try Data("invalid".utf8).write(to: url)
+        XCTAssertThrowsError(try file.loadChecked(default: Library()))
+        XCTAssertEqual(try Data(contentsOf: url.appendingPathExtension("corrupt")), Data("invalid".utf8))
+        XCTAssertThrowsError(try file.saveChecked(Library()))
+        try file.recover(Library())
+        XCTAssertEqual(try file.loadChecked(default: Library()), Library())
+    }
+
+    func testPrintAttemptIdentityAndTimeout() {
+        var a = PrintRecord(title: "Cube", source: "import", sdPath: "a", md5: "m")
+        a.printerID = UUID(); a.state = .submitted; a.sequenceID = "123"; a.lastSent = Date().addingTimeInterval(-10)
+        var b = a; b.id = UUID()
+        XCTAssertTrue(a.sameAttempt(as: b))
+        a.timeout(); XCTAssertEqual(a.state, .submitted)
+        a.lastSent = Date().addingTimeInterval(-40); a.timeout(); XCTAssertEqual(a.state, .unconfirmed)
+        a.retry(); XCTAssertNil(a.sequenceID); XCTAssertNil(a.lastSent)
+    }
+
+    func testBackupIncludesJournalAndLegacyDecodes() throws {
+        let printer = PrinterProfile(name: "P")
+        var backup = LANternBackup(printers: [printer], selectedPrinter: printer.id, presets: [], queue: [], models: [], files: [], maintenance: [], costs: CostSettings(), inventory: Inventory())
+        backup.library.record(PrintRecord(title: "Cube", source: "import", sdPath: "a", md5: "m"))
+        backup.photos = [.init(name: "frame.jpg", data: Data([1]))]
+        let encoded = try JSONEncoder().encode(backup)
+        let decoded = try JSONDecoder().decode(LANternBackup.self, from: encoded)
+        XCTAssertEqual(decoded.library.history.count, 1); XCTAssertEqual(decoded.photos.count, 1)
+        try decoded.validate()
+        var object = try JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+        object.removeValue(forKey: "photos"); object.removeValue(forKey: "library")
+        let legacy = try JSONDecoder().decode(LANternBackup.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertTrue(legacy.photos.isEmpty); XCTAssertTrue(legacy.library.history.isEmpty)
+    }
     func model(_ id: String) -> ModelSummary {
         ModelSummary(provider: "printables", id: id, title: "t", author: nil, thumbnail: nil, url: nil, likes: 0, nsfw: false)
     }

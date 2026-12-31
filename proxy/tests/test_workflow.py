@@ -101,6 +101,38 @@ def test_journal_capture_retention_and_telemetry(tmp_path, monkeypatch):
     assert client.get("/api/camera/snapshot", params={"ip": "127.0.0.1", "code": "x"}).content == b"\xff\xd8frame"
 
 
+def test_job_manifest_survives_restart_and_interruption(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    job = jobs.create("Cube", ["PLA"]); job.plate = 2; job.summary = {"prediction": 30}
+    job.state = "done"; job.result = job.dir / "result.gcode.3mf"; job.result.write_bytes(b"result")
+    jobs.persist(job); jobs.JOBS.pop(job.id)
+    recovered = jobs.restore(job.id)
+    assert recovered.title == "Cube" and recovered.plate == 2 and recovered.summary["prediction"] == 30
+    job.state = "slicing"; jobs.persist(job)
+    assert jobs.restore(job.id).state == "failed"
+    assert "restarted" in jobs.restore(job.id).error
+
+
+def test_auth_and_printer_targets_are_guarded(monkeypatch):
+    monkeypatch.setattr(config, "ALLOW_UNAUTHENTICATED", False)
+    monkeypatch.setattr(config, "API_TOKEN", "")
+    client = TestClient(app)
+    assert client.get("/api/profiles").status_code == 401
+    monkeypatch.setattr(config, "API_TOKEN", "test-token")
+    assert client.get("/api/profiles", headers={"Authorization": "Bearer test-token"}).status_code == 200
+    assert client.get("/api/camera/snapshot", params={"ip": "169.254.169.254", "code": "x"}, headers={"Authorization": "Bearer test-token"}).status_code == 422
+
+
+def test_archive_expansion_is_bounded(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "MAX_ZIP_BYTES", 5)
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as z: z.writestr("cube.stl", b"123456")
+    with pytest.raises(Exception) as e:
+        from app.main import _archive_limit
+        _archive_limit(data.getvalue())
+    assert e.value.status_code == 413
+
+
 def test_color_cache_changes_and_cli_flags(tmp_path, monkeypatch):
     src = tmp_path / "a.stl"; src.write_bytes(stl())
     key = jobs.cache_key(src, "M", "P", ["A", "A"], {}, colors=["#FFFFFF", "#FF0000"])

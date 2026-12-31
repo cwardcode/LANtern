@@ -3,19 +3,22 @@ import base64
 import contextlib
 import io
 import itertools
+import ipaddress
 import json
 import logging
 import httpx
 import re
+import secrets
 import shutil
 import tempfile
+import time
 import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response as FastAPIResponse, UploadFile
 from fastapi.responses import FileResponse, Response, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from starlette.background import BackgroundTask
 
 from . import apns, config, firmware, hms, jobs, journal, mesh, monitor, printer_ftp, profiles, slicer, threemf
@@ -24,6 +27,7 @@ from .providers.base import ProviderUnsupported
 
 log = logging.getLogger("lantern.api")
 CAMERA_START_TIMEOUT = 20
+_AUTH_FAILURES = {}
 
 @contextlib.asynccontextmanager
 async def lifespan(_app):
@@ -35,15 +39,42 @@ async def lifespan(_app):
 app = FastAPI(title="LANtern proxy", lifespan=lifespan)
 
 
-def auth(authorization: str = Header(default=""), token: str = ""):
+def auth(request: Request, authorization: str = Header(default=""), token: str = ""):
     # `token` query param lets AsyncImage-style viewers authenticate without custom headers.
-    if config.API_TOKEN and authorization != f"Bearer {config.API_TOKEN}" and token != config.API_TOKEN:
+    if not config.API_TOKEN and config.ALLOW_UNAUTHENTICATED: return
+    host = request.client.host if request.client else "unknown"
+    now = time.time()
+    attempts = [stamp for stamp in _AUTH_FAILURES.get(host, []) if now - stamp < 60]
+    if len(attempts) >= 10: raise HTTPException(429, "Too many authentication attempts")
+    if not config.API_TOKEN or not (secrets.compare_digest(authorization.encode(), f"Bearer {config.API_TOKEN}".encode()) or
+                                    secrets.compare_digest(token.encode(), config.API_TOKEN.encode())):
+        if len(_AUTH_FAILURES) > 1000: _AUTH_FAILURES.clear()
+        _AUTH_FAILURES[host] = attempts + [now]
         raise HTTPException(401, "Invalid token")
+    _AUTH_FAILURES.pop(host, None)
+
+
+def target(ip: str) -> str:
+    if ip in config.PRINTER_TARGETS or ip in {p["ip"] for p in config.printer_configs()}: return ip
+    if config.PRINTER_TARGETS: raise HTTPException(422, "Printer target is not in PRINTER_TARGETS.")
+    try: addr = ipaddress.ip_address(ip)
+    except ValueError: raise HTTPException(422, "Use a LAN IP address or explicitly configure PRINTER_TARGETS.")
+    if not addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_multicast or addr.is_unspecified:
+        raise HTTPException(422, "Printer target is outside the LAN; configure PRINTER_TARGETS explicitly.")
+    return ip
 
 
 @app.get("/health")
 def health():
-    return {"ok": True, "providers": list(all_providers())}
+    return {"ok": True, "providers": list(all_providers()), "auth": bool(config.API_TOKEN)}
+
+
+@app.get("/ready")
+def ready():
+    checks = {serial: {"connected": watcher.connected, "fresh": watcher.received is not None and time.time() - watcher.received < 120,
+                       "error": watcher.error} for serial, watcher in monitor.MONITORS.items()}
+    return {"ok": Path(config.ORCA_BIN).exists() and config.ORCA_PROFILES.exists(), "slicer": Path(config.ORCA_BIN).exists(),
+            "profiles": config.ORCA_PROFILES.exists(), "monitors": checks, "jobs": len(jobs.JOBS)}
 
 
 class PushRegistration(BaseModel):
@@ -65,7 +96,9 @@ def register_push(req: PushRegistration):
 def diagnostics(serial: str = ""):
     return {"apns": apns.enabled(), "sandbox": config.APNS_SANDBOX,
             "start_tokens": len(apns.available_tokens("start", serial)), "update_tokens": len(apns.available_tokens("update", serial)),
-            "monitor": any(p["serial"] == serial for p in config.printer_configs()) if serial else bool(config.printer_configs())}
+            "monitor": any(p["serial"] == serial for p in config.printer_configs()) if serial else bool(config.printer_configs()),
+            "monitor_connected": monitor.MONITORS.get(serial).connected if serial in monitor.MONITORS else False,
+            "monitor_error": monitor.MONITORS.get(serial).error if serial in monitor.MONITORS else ""}
 
 
 @app.get("/api/printer/telemetry", dependencies=[Depends(auth)])
@@ -79,6 +112,7 @@ def telemetry(serial: str):
 
 @app.get("/api/camera/snapshot", dependencies=[Depends(auth)])
 async def camera_snapshot(ip: str, code: str):
+    target(ip)
     data = await asyncio.to_thread(monitor.snapshot, ip, code)
     if not data: raise HTTPException(502, "No camera frame received")
     return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
@@ -209,10 +243,8 @@ def _view(job: jobs.Job):
 def _get(job_id: str) -> jobs.Job:
     job = jobs.JOBS.get(job_id)
     if not job:
-        if re.fullmatch(r"[a-f0-9]{12}", job_id):
-            result = config.DATA_DIR / "jobs" / job_id / "result.gcode.3mf"
-            if result.is_file():
-                return jobs.Job(id=job_id, state="done", result=result)
+        job = jobs.restore(job_id)
+        if job: return job
         raise HTTPException(404, "Unknown job")
     return job
 
@@ -261,6 +293,7 @@ async def upload_to_printer(job_id: str, req: UploadRequest):
     if job.state != "done" or not job.result:
         raise HTTPException(409, "Job not finished")
     remote = f"lantern_{job.id}.gcode.3mf"
+    target(req.printer_ip)
     try:
         await asyncio.to_thread(printer_ftp.upload, req.printer_ip, req.access_code, job.result, remote)
     except Exception as e:
@@ -271,6 +304,10 @@ async def upload_to_printer(job_id: str, req: UploadRequest):
 class PrinterRef(BaseModel):
     printer_ip: str
     access_code: str
+
+    @field_validator("printer_ip")
+    @classmethod
+    def valid_target(cls, value): return target(value)
 
 
 class PrinterOperation(PrinterRef):
@@ -317,6 +354,7 @@ async def printer_manage(req: PrinterOperation):
 
 @app.post("/api/printer/upload", dependencies=[Depends(auth)])
 async def printer_upload(request: Request, ip: str, code: str, path: str = "/", filename: str = ""):
+    target(ip)
     if not filename or Path(filename).name != filename or filename in (".", ".."):
         raise HTTPException(422, "Enter a file name.")
     folder = printer_ftp.safe_path(path)
@@ -344,6 +382,7 @@ async def printer_files(req: PrinterRef, path: str = "/"):
 @app.get("/api/camera/mjpeg", dependencies=[Depends(auth)])
 async def camera(ip: str, code: str):
     """Transcode the printer's RTSPS stream to MJPEG so the app needs no video library."""
+    target(ip)
     cmd = [
         "ffmpeg", "-loglevel", "error", "-rtsp_transport", "tcp",
         "-i", f"rtsps://bblp:{code}@{ip}:322/streaming/live/1",
@@ -405,14 +444,24 @@ def _unzip(body: bytes, member: str) -> tuple[str, bytes]:
             if z.getinfo(name).file_size > config.MAX_DOWNLOAD_BYTES:
                 raise HTTPException(413, "Oversized file in ZIP")
             return Path(name).name, z.read(name)
+    except ValueError as e:
+        raise HTTPException(413, str(e)) from e
     except (zipfile.BadZipFile, RuntimeError, NotImplementedError) as e:  # corrupt or encrypted
         raise HTTPException(415, "The ZIP could not be opened") from e
+
+
+def _archive_limit(body: bytes) -> None:
+    if not zipfile.is_zipfile(io.BytesIO(body)): return
+    with zipfile.ZipFile(io.BytesIO(body)) as z:
+        if sum(i.file_size for i in z.infolist()) > config.MAX_ZIP_BYTES:
+            raise HTTPException(413, "Archive expansion exceeds the proxy limit")
 
 
 async def _model_upload(request: Request, filename: str, member: str) -> tuple[str, bytes]:
     body = await request.body()
     if not body or len(body) > config.MAX_DOWNLOAD_BYTES:
         raise HTTPException(413, "Empty or oversized file")
+    _archive_limit(body)
     if filename.lower().endswith(".zip"):
         return _unzip(body, member)
     if not filename.lower().endswith(jobs.MODEL_SUFFIXES):
@@ -428,6 +477,7 @@ async def _upload(file: UploadFile) -> bytes:
     data = await file.read(config.MAX_DOWNLOAD_BYTES + 1)
     if not data or len(data) > config.MAX_DOWNLOAD_BYTES:
         raise HTTPException(413, "Empty or oversized file")
+    _archive_limit(data)
     return data
 
 
@@ -532,6 +582,7 @@ async def hms_lookup(attr: int, code: int):
 
 
 async def _fetch_printer_file(ip: str, code: str, path: str) -> Path:
+    target(ip)
     tmp = Path(tempfile.mkdtemp(dir=config.DATA_DIR)) / Path(path).name
     try:
         await asyncio.to_thread(printer_ftp.download, ip, code, path, tmp)

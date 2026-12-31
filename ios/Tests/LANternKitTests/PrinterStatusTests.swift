@@ -2,6 +2,16 @@ import XCTest
 @testable import LANternKit
 
 final class PrinterStatusTests: XCTestCase {
+    func testPrinterTopicValidationAndTelemetryAges() {
+        XCTAssertEqual(PrinterTopic.serial("device/ABC-123/report"), "ABC-123")
+        XCTAssertNil(PrinterTopic.serial("device/+/report"))
+        XCTAssertNil(PrinterTopic.serial("device/ABC/request"))
+        var status = PrinterStatus()
+        status.apply(report: ["print": ["ams": ["ams": []]]])
+        XCTAssertNotNil(status.amsReceived); XCTAssertNil(status.temperaturesReceived)
+        status.apply(report: ["print": ["bed_temper": 24]])
+        XCTAssertNotNil(status.temperaturesReceived)
+    }
     func testPartialAMSTrayDoesNotEraseKnownFilament() {
         var s = PrinterStatus()
         s.apply(report: ["print": ["ams": ["ams": [["id": "0", "tray": [["id": "0", "state": 11, "tray_type": "PLA", "remain": 75]]]]]]])

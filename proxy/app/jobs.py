@@ -3,6 +3,7 @@ import hashlib
 import json
 import re
 import shutil
+import threading
 import uuid
 import zipfile
 from dataclasses import dataclass, field
@@ -34,6 +35,7 @@ class Job:
 
 
 JOBS: dict[str, Job] = {}
+_SLICER_SLOTS = threading.BoundedSemaphore(max(1, config.SLICER_CONCURRENCY))
 
 
 SLICE_VERSION = 5  # bump when slicing changes, so older cached results are not reused
@@ -49,8 +51,55 @@ def _safe(name: str) -> str:
     return clean or "model"
 
 
+def _prune(folder: Path, limit: int, count: int | None = None) -> None:
+    if not folder.exists(): return
+    files = [p for p in folder.iterdir() if p.is_dir() or p.is_file()]
+    files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    total = 0
+    for i, p in enumerate(files):
+        size = sum(f.stat().st_size for f in p.rglob("*") if f.is_file()) if p.is_dir() else p.stat().st_size
+        total += size
+        if total > limit or count is not None and i >= count:
+            if p.is_dir(): shutil.rmtree(p)
+            else: p.unlink()
+
+
+def persist(job: Job) -> None:
+    job.dir.mkdir(parents=True, exist_ok=True)
+    data = {"id": job.id, "state": job.state, "error": job.error, "title": job.title, "filaments": job.filaments,
+            "plate": job.plate, "summary": job.summary, "filament_info": job.filament_info, "cached": job.cached}
+    target = job.dir / "manifest.json"
+    tmp = job.dir / "manifest.tmp"
+    tmp.write_text(json.dumps(data))
+    tmp.replace(target)
+
+
+def restore(job_id: str) -> Job | None:
+    if not re.fullmatch(r"[a-f0-9]{12}", job_id): return None
+    folder = config.DATA_DIR / "jobs" / job_id
+    manifest = folder / "manifest.json"
+    if manifest.is_file():
+        try:
+            data = json.loads(manifest.read_text())
+            if data.get("id") != job_id: return None
+            result = folder / "result.gcode.3mf"
+            job = Job(**data)
+            if job.state in {"queued", "downloading", "slicing"}:
+                job.state = "failed"; job.error = "Proxy restarted before this job finished; submit it again."
+            if job.state == "done" and result.is_file(): job.result = result
+            elif job.state == "done": job.state = "failed"; job.error = "The sliced result is no longer available."
+            return job
+        except (ValueError, TypeError, KeyError):
+            return None
+    result = folder / "result.gcode.3mf"
+    if result.is_file(): return Job(id=job_id, state="done", result=result)
+    return None
+
+
 def zip_models(z: zipfile.ZipFile) -> list[str]:
     """Printable files inside a marketplace ZIP, ignoring macOS metadata."""
+    if sum(i.file_size for i in z.infolist()) > config.MAX_ZIP_BYTES:
+        raise ValueError("ZIP expansion exceeds the proxy limit")
     return [
         i.filename for i in z.infolist()
         if not i.is_dir() and i.filename.lower().endswith(MODEL_SUFFIXES)
@@ -97,6 +146,7 @@ async def run(job: Job, provider: str | None, model_id: str, file_id: str, file_
         job.dir.mkdir(parents=True, exist_ok=True)
         if src is None:
             job.state = "downloading"
+            persist(job)
             prov = all_providers()[provider]
             url = await prov.download_url(model_id, file_id)
             parsed = urlsplit(url)
@@ -122,19 +172,27 @@ async def run(job: Job, provider: str | None, model_id: str, file_id: str, file_
                 job.cached = True
             else:
                 job.state = "slicing"
-                if colors:
-                    job.result = await slicer.slice_model(src, job.dir, machine, process, filaments, overrides,
-                                                          plate, arrange, colors)
-                else:
-                    job.result = await slicer.slice_model(src, job.dir, machine, process, filaments, overrides, plate, arrange)
+                persist(job)
+                await asyncio.to_thread(_SLICER_SLOTS.acquire)
+                try:
+                    if colors:
+                        job.result = await slicer.slice_model(src, job.dir, machine, process, filaments, overrides,
+                                                              plate, arrange, colors)
+                    else:
+                        job.result = await slicer.slice_model(src, job.dir, machine, process, filaments, overrides, plate, arrange)
+                finally:
+                    _SLICER_SLOTS.release()
                 cached.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy(job.result, cached)
+                temp = cached.with_suffix(".tmp")
+                shutil.copy(job.result, temp); temp.replace(cached)
         sliced = threemf.gcode_plates(job.result)
         job.plate = plate if plate in sliced or not sliced else sliced[0]
         job.filament_info = threemf.filament_info(job.result, job.plate)
         job.summary = threemf.summary(job.result, job.plate)
         job.summary.update(threemf.machine_settings(job.result, job.plate))
         job.state = "done"
+        persist(job)
+        _prune(config.DATA_DIR / "cache", config.MAX_CACHE_BYTES)
     except httpx.HTTPError:
         job.state = "failed"
         job.error = "Marketplace download failed; check the provider and its credentials."
@@ -144,13 +202,18 @@ async def run(job: Job, provider: str | None, model_id: str, file_id: str, file_
         for secret in (config.THINGIVERSE_TOKEN, config.MMF_KEY, config.CULTS_KEY):
             if secret:
                 job.error = job.error.replace(secret, "[redacted]")
+    finally:
+        persist(job)
+        _prune(config.DATA_DIR / "jobs", config.MAX_CACHE_BYTES, config.MAX_JOB_COUNT)
 
 
 def create(title: str, filaments: list[str]) -> Job:
     job = Job(id=uuid.uuid4().hex[:12], title=title, filaments=filaments)
     JOBS[job.id] = job
+    persist(job)
     return job
 
 
 def start(job: Job, *args, **kwargs):
-    asyncio.create_task(run(job, *args, **kwargs))
+    task = asyncio.create_task(run(job, *args, **kwargs))
+    task.add_done_callback(lambda t: JOBS.pop(job.id, None) if t.done() else None)

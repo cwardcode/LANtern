@@ -1,4 +1,5 @@
 import CocoaMQTT
+import CryptoKit
 import Foundation
 import LANternKit
 import Security
@@ -33,9 +34,9 @@ final class AppStore: ObservableObject {
     private let libraryFile = JSONFile<Library>(AppStore.docs.appendingPathComponent("library.json"))
     private let inventoryFile = JSONFile<Inventory>(AppStore.docs.appendingPathComponent("inventory.json"))
     private let presetsFile = JSONFile<[PrintPreset]>(AppStore.docs.appendingPathComponent("presets.json"))
-    @Published var library = Library() { didSet { libraryFile.save(library) } }
-    @Published var inventory = Inventory() { didSet { inventoryFile.save(inventory) } }
-    @Published var presets: [PrintPreset] = [] { didSet { presetsFile.save(presets) } }
+    @Published var library = Library() { didSet { persist(libraryFile, library) } }
+    @Published var inventory = Inventory() { didSet { persist(inventoryFile, inventory) } }
+    @Published var presets: [PrintPreset] = [] { didSet { persist(presetsFile, presets) } }
     @Published var lastSlice: SliceJob?
     @Published var printers: [PrinterProfile] = [] { didSet { persistFleet() } }
     @Published var selectedPrinter: UUID?
@@ -58,6 +59,8 @@ final class AppStore: ObservableObject {
     private var fleetFile: URL { Self.docs.appendingPathComponent("fleet.json") }
     private var captureInProgress = Set<String>()
     private var journalSync = Set<UUID>()
+    private var discovered: [UUID: String] = [:]
+    private var mqttPackets: [UUID: [Int: UUID]] = [:]
     private var queueFile: URL { Self.docs.appendingPathComponent("queue.json") }
     private var modelFile: URL { Self.docs.appendingPathComponent("models.json") }
     private var maintenanceFile: URL { Self.docs.appendingPathComponent("maintenance.json") }
@@ -75,6 +78,16 @@ final class AppStore: ObservableObject {
         let name = "\(UUID().uuidString).jpg"
         try data.write(to: dir.appendingPathComponent(name), options: .atomic)
         return name
+    }
+
+    private func read<T: Codable>(_ file: JSONFile<T>, _ value: T) -> T {
+        do { return try file.loadChecked(default: value) }
+        catch { saveError = "Could not load \(file.url.lastPathComponent): \(error.localizedDescription). A corrupt copy was preserved."; return value }
+    }
+
+    private func persist<T: Codable>(_ file: JSONFile<T>, _ value: T) {
+        do { try file.saveChecked(value) }
+        catch { saveError = "Could not save \(file.url.lastPathComponent): \(error.localizedDescription)" }
     }
 
     var activePrinter: PrinterProfile? { printers.first { $0.id == selectedPrinter } }
@@ -104,10 +117,10 @@ final class AppStore: ObservableObject {
     }
 
     init() {
-        library = libraryFile.load(default: Library())
-        inventory = inventoryFile.load(default: Inventory())
-        presets = presetsFile.load(default: [])
-        printers = JSONFile<[PrinterProfile]>(fleetFile).load(default: [])
+        library = read(libraryFile, Library())
+        inventory = read(inventoryFile, Inventory())
+        presets = read(presetsFile, [])
+        printers = read(JSONFile<[PrinterProfile]>(fleetFile), [])
         if printers.isEmpty {
             let legacy = PrinterProfile(name: "Printer", ip: printerIP, serial: serial, proxyURL: proxyURL)
             printers = [legacy]
@@ -119,10 +132,10 @@ final class AppStore: ObservableObject {
             selectedPrinter = UserDefaults.standard.string(forKey: "selectedPrinter").flatMap(UUID.init(uuidString:)) ?? printers.first?.id
         }
         if let p = activePrinter { select(p, connectNow: false) }
-        queue = JSONFile<[QueueItem]>(queueFile).load(default: [])
-        models = JSONFile<[LocalModel]>(modelFile).load(default: [])
-        maintenance = JSONFile<[Maintenance]>(maintenanceFile).load(default: [])
-        costs = JSONFile<CostSettings>(costsFile).load(default: CostSettings())
+        queue = read(JSONFile<[QueueItem]>(queueFile), [])
+        models = read(JSONFile<[LocalModel]>(modelFile), [])
+        maintenance = read(JSONFile<[Maintenance]>(maintenanceFile), [])
+        costs = read(JSONFile<CostSettings>(costsFile), CostSettings())
         try? FileManager.default.createDirectory(at: localModelsDir, withIntermediateDirectories: true)
         for i in library.history.indices where !library.history[i].terminal && library.history[i].started != nil {
             library.history[i].recoveryNote = "App restarted; waiting for fresh printer status. The outcome is unknown until confirmed."
@@ -177,7 +190,7 @@ final class AppStore: ObservableObject {
     }
 
         func persistFleet() {
-            JSONFile<[PrinterProfile]>(fleetFile).save(printers)
+            persist(JSONFile<[PrinterProfile]>(fleetFile), printers)
             if let id = selectedPrinter { UserDefaults.standard.set(id.uuidString, forKey: "selectedPrinter") }
         }
 
@@ -207,17 +220,23 @@ final class AppStore: ObservableObject {
             if connectNow && snapshots[printer.id]?.connected != true { connect() }
         }
 
-        func saveQueue() { JSONFile<[QueueItem]>(queueFile).save(queue) }
-        func saveModels() { JSONFile<[LocalModel]>(modelFile).save(models) }
-        func saveMaintenance() { JSONFile<[Maintenance]>(maintenanceFile).save(maintenance) }
-        func saveCosts() { JSONFile<CostSettings>(costsFile).save(costs) }
+        func saveQueue() { persist(JSONFile<[QueueItem]>(queueFile), queue) }
+        func saveModels() { persist(JSONFile<[LocalModel]>(modelFile), models) }
+        func saveMaintenance() { persist(JSONFile<[Maintenance]>(maintenanceFile), maintenance) }
+        func saveCosts() { persist(JSONFile<CostSettings>(costsFile), costs) }
 
         func backup(includeFiles: Bool = true) throws -> Data {
             var safe = printers
             for i in safe.indices { safe[i].proxyURL = LANternBackup.sanitizedURL(safe[i].proxyURL) }
             let files = try includeFiles ? models.map { LANternBackup.ModelFile(name: $0.file, data: try Data(contentsOf: modelURL($0))) } : []
-            let data = LANternBackup(printers: safe, selectedPrinter: selectedPrinter, presets: presets, queue: queue,
+            var data = LANternBackup(printers: safe, selectedPrinter: selectedPrinter, presets: presets, queue: queue,
                                      models: includeFiles ? models : [], files: files, maintenance: maintenance, costs: costs, inventory: inventory)
+            data.library = library
+            let names = Set(library.history.flatMap(\.photos) + library.history.flatMap { $0.captures.map(\.photo) })
+            data.photos = try names.compactMap { name in
+                guard let url = journalPhoto(name), FileManager.default.fileExists(atPath: url.path) else { return nil }
+                return LANternBackup.ModelFile(name: name, data: try Data(contentsOf: url))
+            }
             if !includeFiles {
                 var copy = data; copy.queue = []; return try JSONEncoder().encode(copy)
             }
@@ -231,6 +250,9 @@ final class AppStore: ObservableObject {
             try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: temp) }
             for file in backup.files { try file.data.write(to: temp.appendingPathComponent(file.name), options: .atomic) }
+            let photoTemp = temp.appendingPathComponent("journal")
+            try FileManager.default.createDirectory(at: photoTemp, withIntermediateDirectories: true)
+            for file in backup.photos { try file.data.write(to: photoTemp.appendingPathComponent(file.name), options: .atomic) }
             for c in clients.values { c.disconnect() }
             clients.removeAll(); snapshots.removeAll()
             try FileManager.default.createDirectory(at: localModelsDir, withIntermediateDirectories: true)
@@ -239,6 +261,17 @@ final class AppStore: ObservableObject {
                 if FileManager.default.fileExists(atPath: dest.path) { try FileManager.default.removeItem(at: dest) }
                 try FileManager.default.copyItem(at: temp.appendingPathComponent(file.name), to: dest)
             }
+            let journal = Self.docs.appendingPathComponent("journal")
+            try FileManager.default.createDirectory(at: journal, withIntermediateDirectories: true)
+            for file in backup.photos {
+                let dest = journal.appendingPathComponent(file.name)
+                if !FileManager.default.fileExists(atPath: dest.path) { try FileManager.default.copyItem(at: photoTemp.appendingPathComponent(file.name), to: dest) }
+            }
+            try libraryFile.recover(backup.library); try inventoryFile.recover(backup.inventory); try presetsFile.recover(backup.presets)
+            try JSONFile<[PrinterProfile]>(fleetFile).recover(backup.printers)
+            try JSONFile<[QueueItem]>(queueFile).recover(backup.queue); try JSONFile<[LocalModel]>(modelFile).recover(backup.models)
+            try JSONFile<[Maintenance]>(maintenanceFile).recover(backup.maintenance); try JSONFile<CostSettings>(costsFile).recover(backup.costs)
+            library = backup.library
             printers = backup.printers; selectedPrinter = backup.selectedPrinter ?? printers.first?.id
             presets = backup.presets; queue = backup.queue; models = backup.models
             maintenance = backup.maintenance; costs = backup.costs; inventory = backup.inventory
@@ -357,6 +390,7 @@ final class AppStore: ObservableObject {
         #endif
         guard let id = selectedPrinter else { return }
         if let old = clients[id] { old.disconnect() }
+        discovered[id] = nil
         connected = false
         setSnapshot(id, connected: false)
         hasPrinterStatus = false
@@ -372,7 +406,17 @@ final class AppStore: ObservableObject {
         c.allowUntrustCACertificate = true  // printer presents a self-signed certificate
         c.keepAlive = 30
         c.autoReconnect = true
-        c.didReceiveTrust = { _, _, completion in completion(true) }
+        c.didReceiveTrust = { [weak self] _, trust, completion in
+            switch Keychain.pin(ip, trust) {
+            case .accepted: completion(true)
+            case .changed:
+                completion(false)
+                Task { @MainActor in self?.setSnapshot(id, error: "Printer certificate changed. Verify the printer before resetting its pin in Settings.") }
+            case .unavailable:
+                completion(false)
+                Task { @MainActor in self?.setSnapshot(id, error: "Could not verify or save the printer certificate.") }
+            }
+        }
         c.didConnectAck = { [weak self] client, ack in
             Task { @MainActor in
                 guard let self else { return }
@@ -380,8 +424,9 @@ final class AppStore: ObservableObject {
                 self.setSnapshot(id, connected: ack == .accept)
                 if ack == .accept {
                     if self.selectedPrinter == id { self.lastError = nil }
-                    client.subscribe(deviceSerial.isEmpty ? "device/+/report" : "device/\(deviceSerial)/report")
-                    if !deviceSerial.isEmpty { self.send(PrinterCommand.pushAll(), printer: id) }
+                    let known = self.printers.first(where: { $0.id == id })?.serial ?? deviceSerial
+                    client.subscribe(known.isEmpty ? "device/+/report" : "device/\(known)/report")
+                    if !known.isEmpty { self.send(PrinterCommand.pushAll(), printer: id) }
                 } else {
                     self.setSnapshot(id, error: "Connection refused: check the access code")
                 }
@@ -397,16 +442,30 @@ final class AppStore: ObservableObject {
                 }
             }
         }
+        c.didPublishAck = { [weak self] _, packet in
+            Task { @MainActor in
+                guard let self, let record = self.mqttPackets[id]?[Int(packet)],
+                      let index = self.library.history.firstIndex(where: { $0.id == record }) else { return }
+                self.library.history[index].brokerAcknowledged = true
+                self.mqttPackets[id]?[Int(packet)] = nil
+            }
+        }
         c.didReceiveMessage = { [weak self] _, msg, _ in
             guard let obj = try? JSONSerialization.jsonObject(with: Data(msg.payload)) as? [String: Any] else { return }
-            let topicSerial = msg.topic.split(separator: "/").dropFirst().first.map(String.init)
+            let topicSerial = PrinterTopic.serial(msg.topic)
             Task { @MainActor in
                 guard let self, self.clients[id] === c else { return }
-                if deviceSerial.isEmpty, let topicSerial {
-                    // Learned from the wildcard subscription; persist it and request a full status push.
+                guard let topicSerial else { return }
+                let known = self.printers.first(where: { $0.id == id })?.serial ?? ""
+                if !known.isEmpty, topicSerial != known { return }
+                if let discovered = self.discovered[id], topicSerial != discovered { return }
+                if known.isEmpty, self.discovered[id] == nil {
+                    self.discovered[id] = topicSerial
                     if let i = self.printers.firstIndex(where: { $0.id == id }) { self.printers[i].serial = topicSerial }
                     if self.selectedPrinter == id { self.serial = topicSerial; UserDefaults.standard.set(topicSerial, forKey: "serial") }
                     self.persistFleet()
+                    c.unsubscribe("device/+/report")
+                    c.subscribe("device/\(topicSerial)/report")
                     self.send(PrinterCommand.pushAll(), printer: id)
                 }
                 let before = self.snapshots[id]?.status.gcodeState ?? "IDLE"
@@ -494,22 +553,35 @@ final class AppStore: ObservableObject {
     /// Records a submitted attempt; only confirmed progress deducts usage.
     @discardableResult
     func launch(_ record: PrintRecord, mapping: [Int], options: PrinterCommand.PrintOptions) -> Bool {
+        guard let id = selectedPrinter, snapshots[id]?.connected == true, snapshots[id]?.fresh == true else {
+            lastError = "Wait for fresh printer status before starting."; return false
+        }
         let plate = record.plate ?? 1
         var record = record
-        if record.state != nil { record.retry() }
+        record.printerID = selectedPrinter
+        if let existing = library.history.first(where: { $0.sameAttempt(as: record) && [.submitted, .accepted, .unconfirmed].contains($0.state) }) {
+            if !existing.requestSent || (existing.state == .unconfirmed && existing.lastSent.map { Date().timeIntervalSince($0) >= 30 } == true) {
+                record = existing
+            } else { lastError = "This request is already pending. Check printer status before retrying."; return false }
+        } else if record.state != nil { record.retry() }
         record.printerID = selectedPrinter
         record.uploadConfirmed = true
         record.state = .submitted
-        record.sequenceID = String(Int.random(in: 100000...999999))
+        record.sequenceID = record.sequenceID ?? String(Int.random(in: 100000...999999))
         record.mapping = mapping
         record.spoolIDs = mapping.map { scopedInventory.spool(inSlot: $0)?.id }
         if var preset = record.preset { preset.options = options; record.preset = preset }
-        guard send(PrinterCommand.startPrint(sdPath: record.sdPath, md5: record.md5, subtask: record.title,
+        record.requestSent = false
+        record.brokerAcknowledged = false
+        library.record(record)
+        guard let packet = publish(PrinterCommand.startPrint(sdPath: record.sdPath, md5: record.md5, subtask: record.title,
                                              plate: plate, amsMapping: mapping.map { $0 == PrinterCommand.externalSpool ? -1 : $0 },
-                                             options: options, sequenceID: record.sequenceID ?? "0")) else { return false }
+                                             options: options, sequenceID: record.sequenceID ?? "0"), printer: selectedPrinter) else { return false }
+        record.requestSent = true; record.lastSent = Date()
+        library.record(record)
+        if let printer = selectedPrinter { mqttPackets[printer, default: [:]][packet] = record.id }
         let active = ActivePrint(title: record.title, sdPath: record.sdPath, plate: plate)
         if let id = selectedPrinter { UserDefaults.standard.set(try? JSONEncoder().encode(active), forKey: "activePrint.\(id.uuidString)") }
-        library.record(record)
         if journalCaptures { captureTimeline(record.id, stage: "Start", printer: selectedPrinter) }
         for s in scopedInventory.lowSpools where s.slot != nil {
             notify("Spool running low", "\(s.name) has about \(Int(s.remainingGrams)) g left.")
@@ -523,7 +595,8 @@ final class AppStore: ObservableObject {
         guard let i = library.history.firstIndex(where: { r in
             guard let rState = r.state, !r.terminal else { return false }
             guard r.printerID == printer || r.printerID == nil && printer == printers.first?.id else { return false }
-            return r.title == state.jobName || (r.sequenceID == state.sequenceID && state.command == "project_file") ||
+            return (r.sequenceID != nil && r.sequenceID == state.sequenceID && state.command == "project_file") ||
+                (r.title == state.jobName && (rState == .accepted || rState == .running || rState == .paused || rState == .preparing)) ||
                 (rState == .running || rState == .paused || rState == .preparing) && state.jobName.isEmpty
         }) else { return }
         var record = library.history[i]
@@ -675,29 +748,50 @@ final class AppStore: ObservableObject {
 
     @discardableResult
     func send(_ message: [String: Any], printer: UUID? = nil) -> Bool {
+        publish(message, printer: printer) != nil
+    }
+
+    private func publish(_ message: [String: Any], printer: UUID? = nil) -> Int? {
         let id = printer ?? selectedPrinter
-        guard let id, let profile = printers.first(where: { $0.id == id }) else { return false }
+        guard let id, let profile = printers.first(where: { $0.id == id }) else { return nil }
         let data = PrinterCommand.data(message)
         guard snapshots[id]?.connected == true, let mqtt = clients[id], !profile.serial.isEmpty else {
             lastError = "Printer is disconnected or its serial number is unknown. Reconnect before sending commands."
-            return false
+            return nil
         }
         guard !data.isEmpty, let s = String(data: data, encoding: .utf8) else {
             lastError = "Unable to encode printer command."
-            return false
+            return nil
         }
-        mqtt.publish("device/\(profile.serial)/request", withString: s, qos: .qos1)
-        return true
+        let packet = mqtt.publish("device/\(profile.serial)/request", withString: s, qos: .qos1)
+        return packet >= 0 ? packet : nil
     }
 }
 
 enum Keychain {
+    enum Pin { case accepted, changed, unavailable }
+
+    static func pin(_ host: String, _ trust: SecTrust) -> Pin {
+        guard let certificate = SecTrustGetCertificateAtIndex(trust, 0) else { return .unavailable }
+        let data = SecCertificateCopyData(certificate) as Data
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let key = "printerPin.\(host)"
+        if let old = get(key) { return old == hash ? .accepted : .changed }
+        return set(key, hash) ? .accepted : .unavailable
+    }
+
     @discardableResult
     static func set(_ key: String, _ value: String) -> Bool {
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key]
-        SecItemDelete(q as CFDictionary)
-        guard !value.isEmpty else { return true }
-        return SecItemAdd(q.merging([kSecValueData as String: Data(value.utf8)]) { $1 } as CFDictionary, nil) == errSecSuccess
+        guard !value.isEmpty else {
+            let status = SecItemDelete(q as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
+        let data = Data(value.utf8)
+        let status = SecItemUpdate(q as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecSuccess { return true }
+        if status != errSecItemNotFound { return false }
+        return SecItemAdd(q.merging([kSecValueData as String: data]) { $1 } as CFDictionary, nil) == errSecSuccess
     }
 
     static func get(_ key: String) -> String? {

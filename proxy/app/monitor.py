@@ -130,19 +130,27 @@ class Monitor:
         self.captured = set()
         self.ha: mqtt.Client | None = None
         self.client: mqtt.Client | None = None
+        self.connected = False
+        self.error = ""
 
     def start(self) -> None:
         MONITORS[self.serial] = self
         threading.Thread(target=self._run, daemon=True).start()
 
     def _run(self) -> None:
-        try:
-            # Pin the printer's self-signed cert (trust on first use) before disabling CA verification.
-            der = ssl.PEM_cert_to_DER_cert(ssl.get_server_certificate((self.ip, 8883)))
-            printer_ftp._check_pin(self.ip, der)
-        except Exception as e:
-            log.error("monitor not started: %s", e)
-            return
+        delay = 2
+        while True:
+            try:
+                der = ssl.PEM_cert_to_DER_cert(ssl.get_server_certificate((self.ip, 8883), timeout=5))
+                printer_ftp._check_pin(self.ip, der)
+                break
+            except printer_ftp.CertificateChanged as e:
+                self.error = str(e); log.error("monitor certificate mismatch: %s", type(e).__name__); return
+            except ValueError:
+                self.error = "Printer pin storage is corrupt"; log.error("monitor pin storage is corrupt"); return
+            except (OSError, ssl.SSLError) as e:
+                self.error = "Printer certificate connection unavailable"; log.warning("monitor retry in %s seconds: %s", delay, type(e).__name__)
+                time.sleep(delay); delay = min(delay * 2, 60)
         if config.HA_MQTT_HOST:
             self.ha = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"lantern-ha-{self.serial}")
             if config.HA_MQTT_USER:
@@ -157,15 +165,22 @@ class Monitor:
         c.tls_insecure_set(True)
         c.on_connect = self._on_connect
         c.on_message = self._on_message
+        c.on_disconnect = self._on_disconnect
         c.reconnect_delay_set(2, 60)
         c.connect_async(self.ip, 8883, keepalive=30)
         self.client = c
         c.loop_forever(retry_first_connection=True)
 
     def _on_connect(self, client, userdata, flags, rc, props=None):
+        self.connected = rc == 0
+        self.error = "" if self.connected else "MQTT connection refused"
         client.subscribe(f"device/{self.serial}/report")
         client.publish(f"device/{self.serial}/request",
                        json.dumps({"pushing": {"sequence_id": "0", "command": "pushall"}}))
+
+    def _on_disconnect(self, client, userdata, flags, rc, props=None):
+        self.connected = False
+        self.error = "MQTT disconnected"
 
     def _on_message(self, client, userdata, msg):
         try:
@@ -206,8 +221,12 @@ class Monitor:
             self.ha.publish(f"lantern/{self.serial}/state", json.dumps(self.state))
 
     def _capture(self, job: str, run: int, stage: str) -> None:
-        try:
-            data = snapshot(self.ip, self.code)
-            if data: journal.save(self.serial, job, run, stage, data)
-        except OSError:
-            log.warning("Camera journal capture failed for %s", self.serial)
+        for attempt in range(2):
+            try:
+                data = snapshot(self.ip, self.code)
+                if data:
+                    journal.save(self.serial, job, run, stage, data); return
+            except OSError:
+                log.warning("Camera journal capture failed for %s", self.serial)
+            if attempt == 0: time.sleep(2)
+        log.warning("Camera journal capture unavailable for %s (%s)", self.serial, stage)

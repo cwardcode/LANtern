@@ -23,7 +23,7 @@ struct BackupView: View {
     var body: some View {
         Form {
             Section("Backup") {
-                Text("Includes printers, presets, queues, local model files, maintenance, inventory and costs. Access codes and proxy tokens are never exported.")
+                Text("Includes printers, presets, queues, local model files, maintenance, inventory, costs, print history and journal photos. Access codes and proxy tokens are never exported.")
                 Toggle("Include model files", isOn: $includeFiles)
                 Button("Export backup") {
                     do { document = BackupFile(data: try store.backup(includeFiles: includeFiles)); exporting = true }
