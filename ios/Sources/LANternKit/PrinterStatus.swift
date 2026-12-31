@@ -30,6 +30,7 @@ public struct HMSEntry: Equatable, Sendable {
 public struct PrinterStatus: Equatable, Sendable {
     public var gcodeState = "IDLE"
     public var percent = 0
+    public var percentReported = false
     public var remainingMinutes = 0
     public var layer = 0
     public var totalLayers = 0
@@ -116,6 +117,7 @@ public struct PrinterStatus: Equatable, Sendable {
     /// Bambu reports are incremental: only changed keys are present, so merge field by field.
     public mutating func apply(report: [String: Any]) {
         guard let p = report["print"] as? [String: Any] else { return }
+        percentReported = Self.int(p["mc_percent"]) != nil
         command = p["command"] as? String
         if let v = p["sequence_id"] { sequenceID = "\(v)" } else { sequenceID = nil }
         if let v = p["result"] { commandResult = "\(v)" } else { commandResult = nil }

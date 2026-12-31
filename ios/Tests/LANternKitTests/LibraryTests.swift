@@ -82,6 +82,8 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(record.state, .accepted)
         status.apply(report: ["print": ["gcode_state": "RUNNING", "mc_percent": 50, "subtask_name": "Other"]])
         record.apply(status); XCTAssertNil(record.started)
+        status.apply(report: ["print": ["gcode_state": "PREPARE", "subtask_name": "Cube"]])
+        record.apply(status); XCTAssertEqual(record.state, .preparing); XCTAssertEqual(record.progress, 0)
         status.apply(report: ["print": ["gcode_state": "RUNNING", "mc_percent": 25, "subtask_name": "Cube"]])
         record.apply(status); XCTAssertEqual(record.state, .running); XCTAssertNotNil(record.started)
         status.apply(report: ["print": ["gcode_state": "PAUSE", "mc_percent": 20]])

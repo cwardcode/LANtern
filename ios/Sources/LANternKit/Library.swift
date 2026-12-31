@@ -86,7 +86,7 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
         switch status.gcodeState {
         case "PREPARE", "RUNNING", "PAUSE":
             if started == nil { started = now }
-            if status.percent >= progress { progress = min(100, max(0, status.percent)) }
+            if status.percentReported && status.percent >= progress { progress = min(100, max(0, status.percent)) }
             state = status.gcodeState == "PREPARE" ? .preparing : (status.gcodeState == "PAUSE" ? .paused : .running)
         case "FINISH" where started != nil:
             state = .finished; progress = 100; ended = now
