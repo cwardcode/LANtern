@@ -1,0 +1,26 @@
+# Hardware and feature compatibility
+
+LANtern is designed for Bambu printers in **LAN-only mode with Developer Mode on**. The X1 Carbon is the primary verified target; do not assume another printer or firmware behaves identically.
+
+| Feature | Status |
+|---|---|
+| X1C MQTT status, camera, SD listing and upload | Verified on firmware 01.12.01.00 |
+| X1C physical iPhone printing | Confirmed by the owner |
+| Printer options, AMS load/unload/edit, external spool | Implemented; not independently verified |
+| AMS-HT / AMS 2 Pro drying | Experimental; gated on reported firmware capability and explicit confirmation; no physical unit tested |
+| Firmware flashing | Not implemented |
+| Second physical printer / fleet APNs | Not verified; token isolation and configuration are tested |
+| Slicing and 3D editing | Tested in software; physical output depends on model and filament |
+| Marketplace downloads | Provider-dependent; Cults3D has no download API; some sites require browser login |
+
+## Safety
+
+Never start, resume, heat or move a printer without supervision when testing a new command. LANtern never automatically starts a queued job or powers a printer off. SD deletion and rename require explicit actions. The proxy uses FTPS certificate pinning; the phone MQTT client currently accepts the printer’s self-signed certificate, so use a trusted LAN.
+
+## Sources
+
+- [Bambu Developer Mode](https://wiki.bambulab.com/en/knowledge-sharing/enable-developer-mode)
+- [X1/X1C firmware history](https://wiki.bambulab.com/en/x1/manual/X1-X1C-firmware-release-history)
+- [Bambu flow dynamics calibration](https://wiki.bambulab.com/en/software/bambu-studio/calibration_pa)
+- [OrcaSlicer bed-temperature warning implementation](https://github.com/SoftFever/OrcaSlicer/blob/v2.5.5/src/libslic3r/GCode/GCodeProcessor.cpp)
+- [Community AMS drying protocol reference](https://github.com/lcCode-dev/BambuDry/blob/main/docs/PROTOCOL.md) (not official; hardware-unverified)

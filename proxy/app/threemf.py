@@ -13,7 +13,7 @@ BED_MM = 256  # X1C
 _MARKER = re.compile(r"; (start|stop) printing object, unique label id: (\d+)")
 
 _WARNINGS = {"bed_temperature_too_high_than_filament":
-             "The bed is warm for this filament; keep the door or lid open to avoid clogs."}
+             "Slicer warning: the programmed bed temperature reaches this filament’s heat limit. This is not the printer’s current temperature. Keep the door or lid open if recommended for this filament to reduce clog risk."}
 
 
 def _read(z: zipfile.ZipFile, name: str) -> bytes | None:

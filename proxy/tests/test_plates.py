@@ -60,3 +60,11 @@ def test_inspect_endpoint(tmp_path, monkeypatch):
     assert r.status_code == 200
     plates = r.json()["plates"]
     assert [x["index"] for x in plates] == [1, 2] and plates[0]["thumbnail"] is None and plates[1]["thumbnail"]
+
+
+def test_bed_warning_is_a_slicer_warning_not_live_temperature(tmp_path):
+    p = tmp_path / "m.gcode.3mf"
+    with zipfile.ZipFile(p, "w") as z:
+        z.writestr("Metadata/slice_info.config", '<config><plate><metadata key="index" value="1"/><warning msg="bed_temperature_too_high_than_filament"/></plate></config>')
+    warning = threemf.summary(p)["warnings"][0]
+    assert "Slicer warning" in warning and "not the printer’s current temperature" in warning

@@ -49,6 +49,9 @@ struct ToolsView: View {
                     toggle("Vibration compensation", .vibration)
                     toggle("Motor noise cancellation", .motorNoise)
                     Button("Run calibration") { confirmCalibrate = true }.disabled(calibration.isEmpty)
+                    Link("Flow ratio and K-value guidance", destination: URL(string: "https://wiki.bambulab.com/en/software/bambu-studio/calibration_pa")!)
+                    Text("Flow ratio and K-value are filament-specific. X1 automatic flow dynamics can calibrate the first filament; other filaments use their saved/manual values.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("G-code console") {
                     TextField("e.g. M106 P1 S255", text: $gcode, axis: .vertical)

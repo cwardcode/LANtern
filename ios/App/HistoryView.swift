@@ -312,6 +312,11 @@ struct ImportView: View {
                 if let job, !done {
                     PreviewCard(image: preview, prediction: job.prediction, weight: job.weight,
                                 warnings: job.warnings ?? [])
+                    if let id = store.selectedPrinter, let snapshot = store.snapshots[id], snapshot.fresh {
+                        let current = snapshot.status.bed
+                        Text("Current printer bed: \(current, specifier: "%.0f")°C · live reading")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     NavigationLink("Inspect layer toolpaths") { ToolpathView(job: job) }.buttonStyle(.bordered)
                     if let seconds = job.prediction {
                         Text("Estimated cost: \(store.costs.estimate(grams: job.weight ?? 0, seconds: seconds), format: .currency(code: Locale.current.currency?.identifier ?? "USD"))")

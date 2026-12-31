@@ -108,6 +108,26 @@ final class AppStore: ObservableObject {
             }
         }
         liveActivity.observe()
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LANTERN_DOCS"] == "1" {
+            let p = PrinterProfile(name: "X1 Carbon", ip: "192.0.2.10", serial: "DEMO123", proxyURL: "http://192.0.2.20:8787")
+            printers = [p]; selectedPrinter = p.id
+            printerIP = p.ip; serial = p.serial; proxyURL = p.proxyURL
+            connected = true; hasPrinterStatus = true
+            status.apply(report: ["print": ["gcode_state": "RUNNING", "mc_percent": 42, "mc_remaining_time": 86,
+                "layer_num": 84, "total_layer_num": 200, "subtask_name": "Desk organizer", "nozzle_temper": 220.0,
+                "nozzle_target_temper": 220.0, "bed_temper": 55.0, "bed_target_temper": 55.0, "chamber_temper": 30.0,
+                "spd_lvl": 2, "wifi_signal": "-48 dBm", "ams": ["tray_now": "0", "ams": [["id": "0", "humidity": "2", "humidity_raw": "24", "temp": "27",
+                    "tray": [["id": "0", "tray_type": "PLA", "tray_color": "2E8B57FF", "remain": 72],
+                             ["id": "1", "tray_type": "PLA", "tray_color": "FFAA33FF", "remain": 48],
+                             ["id": "2", "tray_type": "PETG", "tray_color": "4477DDFF", "remain": 90],
+                             ["id": "3", "tray_type": "PLA", "tray_color": "EEEEEEFF", "remain": 25]]]]]]])
+            snapshots[p.id] = PrinterSnapshot(status: status, connected: true, received: Date())
+            models = [LocalModel(name: "Desk organizer", file: "demo.3mf"), LocalModel(name: "Cable clips", file: "clips.stl")]
+            queue = [QueueItem(printerID: p.id, title: "Cable clips", file: models[1].id.uuidString, plate: 1, note: "Textured plate")]
+            if let first = models.first { var m = first; m.tags = ["workspace", "PLA"]; models[0] = m }
+        }
+        #endif
         Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(10))
@@ -272,6 +292,9 @@ final class AppStore: ObservableObject {
     }
 
     func connect() {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["LANTERN_DOCS"] == "1" { return }
+        #endif
         guard let id = selectedPrinter else { return }
         if let old = clients[id] { old.disconnect() }
         connected = false

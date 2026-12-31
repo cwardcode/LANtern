@@ -90,6 +90,7 @@ struct CameraCard: View {
     @State private var fullscreen = false
     @State private var sharing = false
     @State private var snapshot: URL?
+    @State private var captureError: String?
 
     var url: URL? { store.proxy?.cameraURL(printerIP: store.printerIP, accessCode: store.accessCode) }
 
@@ -117,7 +118,7 @@ struct CameraCard: View {
                     Button("Snapshot", systemImage: "camera") {
                         if let data = stream.image?.jpegData(compressionQuality: 0.9) {
                             let url = FileManager.default.temporaryDirectory.appendingPathComponent("LANtern-\(UUID().uuidString).jpg")
-                            do { try data.write(to: url); snapshot = url; sharing = true } catch { }
+                            do { try data.write(to: url); snapshot = url; sharing = true } catch { captureError = error.localizedDescription }
                         }
                     }.disabled(stream.image == nil)
                     Spacer()
@@ -126,11 +127,15 @@ struct CameraCard: View {
                 }
                 .buttonStyle(.bordered).font(.footnote)
             }
+            if let captureError { Text(captureError).font(.caption).foregroundStyle(.red) }
         }
         .onDisappear {
             guard !fullscreen else { return }
             live = false
             stream.stop()
+        }
+        .sheet(isPresented: $sharing) {
+            if let snapshot { ShareSheet(items: [snapshot]) }
         }
         .fullScreenCover(isPresented: $fullscreen) {
             ZStack(alignment: .topTrailing) {
@@ -138,9 +143,6 @@ struct CameraCard: View {
                 CameraFrame(stream: stream).frame(maxWidth: .infinity, maxHeight: .infinity)
                 Button { fullscreen = false } label: {
                     Image(systemName: "xmark.circle.fill").font(.title).foregroundStyle(.white).padding()
-                }
-                .sheet(isPresented: $sharing) {
-                    if let snapshot { ShareSheet(items: [snapshot]) }
                 }
             }
         }

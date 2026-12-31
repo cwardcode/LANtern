@@ -12,6 +12,7 @@ struct SettingsView: View {
     @AppStorage("alertsFinished") private var alertsFinished = true
     @AppStorage("alertsFailed") private var alertsFailed = true
     @AppStorage("alertsRunout") private var alertsRunout = true
+    @AppStorage("powerURL") private var powerURL = ""
 
     var body: some View {
         NavigationStack {
@@ -84,13 +85,19 @@ struct SettingsView: View {
                             var safe = p; safe.proxyURL = LANternBackup.sanitizedURL(safe.proxyURL)
                             if let data = try? JSONEncoder().encode(safe) { document = BackupFile(data: data); exporting = true }
                         }
-                        Section("Notifications") {
-                            Toggle("Print finished", isOn: $alertsFinished)
-                            Toggle("Print failed", isOn: $alertsFailed)
-                            Toggle("Filament runout", isOn: $alertsRunout)
-                            Toggle("Quiet hours (22:00–07:00)", isOn: $quietHours)
-                        }
                     }
+                }
+                Section("Notifications") {
+                    Toggle("Print finished", isOn: $alertsFinished)
+                    Toggle("Print failed", isOn: $alertsFailed)
+                    Toggle("Filament runout", isOn: $alertsRunout)
+                    Toggle("Quiet hours (22:00–07:00)", isOn: $quietHours)
+                }
+                Section("Optional power control") {
+                    TextField("Home Assistant webhook URL", text: $powerURL).keyboardType(.URL).textInputAutocapitalization(.never)
+                    Text("Use your own webhook; LANtern never powers off automatically. The endpoint must implement your safety checks.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button("Open power control") { if let url = URL(string: powerURL) { UIApplication.shared.open(url) } }.disabled(URL(string: powerURL)?.scheme == nil)
                 }
                 Section {
                     Toggle("Show adult (NSFW) models", isOn: $store.showNSFW)

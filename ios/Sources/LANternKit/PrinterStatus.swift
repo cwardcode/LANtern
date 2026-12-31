@@ -73,6 +73,8 @@ public struct PrinterStatus: Equatable, Sendable {
     public var amsHardware: [Int: String] = [:]
     public var firmwareVersion = ""
     public var drying: [Int: Int] = [:]
+    public var remoteDrying = false
+    public var dryingReasons: [Int: [Int]] = [:]
 
     public var autoRecovery: Bool? { flag(0x10) }
     public var amsRemainEstimate: Bool? { flag(0x80) }
@@ -131,6 +133,7 @@ public struct PrinterStatus: Equatable, Sendable {
         commandReason = p["reason"] as? String ?? p["msg"] as? String
         if let v = Self.int(p["print_error"]) { printError = v }
         if let v = p["gcode_state"] as? String { gcodeState = v }
+        if let flags = p["fun2"] as? String, let value = Int(flags, radix: 16) { remoteDrying = value & (1 << 5) != 0 }
         if let v = p["version"] as? String { firmware = v }
         if let v = p["firmware"] as? String { firmware = v }
         if let v = p["module"] as? [String: Any], let ota = v["ota"] as? [String: Any],
@@ -184,8 +187,14 @@ public struct PrinterStatus: Equatable, Sendable {
             if let units = amsRoot["ams"] as? [[String: Any]] {
                 amsTypes = units.compactMap { Self.int($0["id"]) }
                 for unit in units {
-                    if let id = Self.int(unit["id"]), let remaining = Self.int(unit["drying_remain"]) { drying[id] = remaining }
+                    if let id = Self.int(unit["id"]), let remaining = Self.int(unit["drying_remain"]) ?? Self.int(unit["dry_time"]) { drying[id] = remaining }
                     if let id = Self.int(unit["id"]), let type = unit["type"] as? String { amsHardware[id] = type }
+                    if let id = Self.int(unit["id"]), let info = unit["info"] as? String, let value = Int(info, radix: 16) {
+                        let model = value & 0xF
+                        if model == 3 { amsHardware[id] = "AMS 2 Pro" }
+                        if model == 4 { amsHardware[id] = "AMS-HT" }
+                    }
+                    if let id = Self.int(unit["id"]), let reasons = unit["dry_sf_reason"] as? [Any] { dryingReasons[id] = reasons.compactMap(Self.int) }
                 }
             }
             if let v = Self.int(amsRoot["tray_now"]) { activeTray = v }

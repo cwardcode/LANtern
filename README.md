@@ -1,5 +1,33 @@
 # LANtern
 
+<p align="center">
+  <img src="ios/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png" width="110" alt="LANtern app icon">
+</p>
+
+<p align="center"><strong>Local-first 3D printing for iPhone.</strong><br>
+Monitor, slice and print to Bambu Lab printers without Bambu Cloud.</p>
+
+<p align="center">
+  <a href="#step-by-step-setup">Install</a> · <a href="#screenshots">Screenshots</a> · <a href="docs/COMPATIBILITY.md">Compatibility</a> · <a href="#troubleshooting">Troubleshooting</a>
+</p>
+
+## Screenshots
+
+Simulator screenshots use clearly fictional printer data; no printer, credentials or private files are shown.
+
+<p align="center">
+  <a href="docs/screenshots/printer.png"><img src="docs/screenshots/printer.png" width="190" alt="Printer dashboard"></a>
+  <a href="docs/screenshots/filament.png"><img src="docs/screenshots/filament.png" width="190" alt="AMS filament view"></a>
+  <a href="docs/screenshots/files.png"><img src="docs/screenshots/files.png" width="190" alt="Files and history"></a>
+</p>
+<p align="center">
+  <a href="docs/screenshots/queue.png"><img src="docs/screenshots/queue.png" width="190" alt="Print queue"></a>
+  <a href="docs/screenshots/library.png"><img src="docs/screenshots/library.png" width="190" alt="Local model library"></a>
+  <a href="docs/screenshots/settings.png"><img src="docs/screenshots/settings.png" width="190" alt="Printer settings"></a>
+</p>
+
+To regenerate: build the Simulator app into `/tmp/lantern-docs-sim`, then run `ios/scripts/screenshots.sh`.
+
 A Bambu Handy-style iPhone app for printers in **LAN-only mode** (developer mode on), plus a Docker service
 that searches several model sites and slices with OrcaSlicer. Built for an X1 Carbon with AMS.
 
@@ -314,24 +342,25 @@ The SwiftUI app target only builds on macOS/Xcode. Layout: `proxy/app` (FastAPI,
 - **Thingiverse unavailable**: `api.thingiverse.com` can answer servers with a Cloudflare bot challenge (HTTP 403, seen December 2026) even with a valid token. The proxy log says so; it does not try to get around the block. Remove `THINGIVERSE_TOKEN` to hide the provider.
 - **Camera blank**: the app shows the proxy's error; the proxy needs to reach the printer on port 322, and the printer's "LAN mode liveview" must be on.
 - **Slicing fails**: the error text is shown in the app; check `docker compose logs`.
+- **“The bed is warm” during preview**: this is a slicer warning about the programmed bed temperature, not the live temperature. LANtern now labels it explicitly and shows a recent live bed reading when available. OrcaSlicer compares G-code `M140`/`M190` targets to the filament’s vitrification temperature; it does not inspect your printer’s current bed.
 - **Certificate changed error**: remove the printer's entry from `printer_pins.json` in the `lantern-data` volume.
 
 ## Verification status and known limits
 - **Firmware target, not a compatibility guarantee:** Bambu's [X1/X1C release history](https://wiki.bambulab.com/zh/x1/manual/X1-X1C-firmware-release-history) lists 01.12.01.00 and documents Developer Mode from 01.08.05.00. Its [Developer Mode guide](https://wiki.bambulab.com/zh/knowledge-sharing/enable-developer-mode) says LAN mode opens MQTT, live view, and FTP; it does not specify every command. See the [accessible release-history mirror](https://github.com/kuaner/bambu-wiki/blob/3fa99cd7ad603e8f0c2e1d1102ed2de66045677d/pages/zh/x1/manual/X1-X1C-firmware-release-history.md) and [guide mirror](https://github.com/kuaner/bambu-wiki/blob/3fa99cd7ad603e8f0c2e1d1102ed2de66045677d/pages/zh/knowledge-sharing/enable-developer-mode.md).
-- **Partly verified** on an X1C with 01.12.01.00 (iOS 26.5 Simulator, not a physical iPhone): MQTT status, motion and fan controls, SD card listing and file info, upload, and the camera. This printer has no `/cache` folder (uploading there fails with FTPS 553), so uploads go to the storage root. **Not verified:** changing printer options, print start, AMS load/unload and editing, external spool commands, calibration.
+- **Verified on an X1C with 01.12.01.00:** MQTT status, motion and fan controls, SD card listing and file info, upload, camera and printing from the physical iPhone (confirmed by the owner). This printer has no `/cache` folder (uploading there fails with FTPS 553), so uploads go to the storage root. **Not independently verified:** changing printer options, AMS load/unload/editing, external spool commands, calibration, or the new SD-card delete/rename controls.
 - Live marketplace search worked for Printables, MyMiniFactory and Cults3D. Thingiverse was blocked. In-app browser downloads are not yet verified against each site.
 - Marketplace changes are based on community clients for [Printables](https://github.com/Danial-Changez/Nexus/blob/5a0b836b365077747c53a050dd334d07d1c240d6/server/models/printables.ts), [Printables downloads](https://github.com/GLechevalier/OpenGalatea/blob/76efbd933996f5bf33ab5321891804339fcae707/src/tools/printables_mcp.py), [Thingiverse](https://github.com/hanwol525/3d-scraper/blob/e613a26a7ccb417be54cce28634667d66da8f42b/providers/thingiverse.py), [MyMiniFactory](https://github.com/codeofaxel/Kiln/blob/d93f53c70d6149989f7c1f44a2df31d383c31cf0/kiln/src/kiln/marketplaces/myminifactory.py) and [Cults3D](https://github.com/Danial-Changez/Nexus/blob/5a0b836b365077747c53a050dd334d07d1c240d6/server/models/cults3d.ts). APIs, sort options and authorization can change.
 - Adult filtering depends on each site's response and is **not a parental-control guarantee**. Printables and Cults3D results with unknown safety are excluded by default; Thingiverse and MyMiniFactory may omit safety information. Search with adult content enabled can still be limited by provider policies.
-- The UI disables control/mapping for nonstandard AMS units such as AMS-HT until their commands are verified. Calibration and AMS settings remain community-derived and unverified on this firmware; use caution.
-- Not implemented from Bambu Handy: AMS drying, flow (K) profiles, firmware updates, and anything that needs Bambu's cloud (such as your MakerWorld account). Remote access needs your own VPN.
+- The UI disables mapping for nonstandard AMS units such as AMS-HT. Drying is explicitly gated on firmware capability and remains hardware-unverified. Calibration and AMS settings remain community-derived and unverified on this firmware; use caution.
+- Not implemented from Bambu Handy: firmware flashing and anything that needs Bambu's cloud (such as your MakerWorld account). Remote access needs your own VPN. K values are shown when reported; LANtern does not claim to write printer-side K profiles.
 - MakerWorld search uses the website's unofficial search service and may break. Thangs answers servers with a Cloudflare bot challenge, so it is browser-only, as are Nexprint, MakerOnline and Creality Cloud.
 - Painting supports STL and unsliced 3MF meshes, up to four colours of the same material. It is not a full 3D editor; multi-material 3MFs and pre-sliced files are still supported by the existing filament mapping.
 - Push while the app is closed requires the proxy monitor and ntfy; Live Activity push additionally needs your APNs key. Apple accepted a test push (HTTP 200); display on the phone was not confirmed.
 - Skipping objects is built on the community-documented `skip_objects` command; object listing is verified, the command itself has **not** been tried on the printer.
 - Inventory deduction is a slicer-based estimate scaled by confirmed progress; it cannot measure actual extrusion. Correct failed/stopped usage in History.
 - Multi-printer routing and profile selection are implemented; only the X1C was available for hardware verification. The queue never starts a job automatically. Extra printers sharing one proxy can register separate Live Activity tokens by serial; each printer must be opened on the phone so it can register, and Apple delivery for a second physical printer has not been verified.
-- Hardware-dependent calibration, AMS drying and firmware operations remain gated: firmware is displayed when reported, but LANtern does not implement firmware flashing or unverified AMS-HT/AMS 2 Pro controls. Marketplace account/cloud features and camera-based failure detection are not added.
-- The model editor now adds, renames and deletes project plates, moves objects between them, and deletes objects. It also keeps an undo history within the editing session. AMS drying time and K values are displayed when reported; drying controls remain gated because the required hardware command was not verified. Print requests recognize numeric rejection replies and time out across all printers.
+- Firmware flashing and marketplace account/cloud features are not implemented. AMS drying controls are experimental and require explicit confirmation; they are based on community protocol documentation and have not been tested on AMS-HT/AMS 2 Pro hardware. LANtern does not add camera-based failure detection.
+- The model editor now adds, renames and deletes project plates, moves objects between them, and deletes objects. It also keeps an undo history within the editing session. AMS drying time and K values are displayed when reported. Drying controls require firmware capability bit 5 and explicit confirmation; no physical AMS-HT/AMS 2 Pro was available to verify them. Print requests recognize numeric rejection replies and time out across all printers.
 - Transform / duplicate includes an interactive 3D preview. Painting offers a separate support mode (erase, enforce, block); it writes Orca’s `paint_supports` data without replacing existing colour paint.
 
 ### Hardware acceptance checklist

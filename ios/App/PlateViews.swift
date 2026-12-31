@@ -22,7 +22,9 @@ struct PreviewCard: View {
                 .font(.subheadline.weight(.semibold))
                 ForEach(warnings, id: \.self) {
                     Label($0, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.orange)
+                        .accessibilityLabel($0)
                 }
+                if !warnings.isEmpty { Text("Warnings come from the sliced file, not live printer readings.").font(.caption2).foregroundStyle(.secondary) }
             }
         }
     }

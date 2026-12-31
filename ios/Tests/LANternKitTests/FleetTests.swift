@@ -71,4 +71,15 @@ final class FleetTests: XCTestCase {
         XCTAssertEqual(record.state, .rejected)
         XCTAssertEqual(record.reason, "Rejected")
     }
+
+    func testDryingCapabilityAndCommand() {
+        var s = PrinterStatus()
+        s.apply(report: ["print": ["fun2": "20", "ams": ["ams": [["id": "128", "info": "10002004", "dry_time": 45]]]]])
+        XCTAssertTrue(s.remoteDrying)
+        XCTAssertEqual(s.amsHardware[128], "AMS-HT")
+        XCTAssertEqual(s.drying[128], 45)
+        let cmd = PrinterCommand.amsDrying(amsId: 128, filament: "PLA", temperature: 45, hours: 2)["print"] as? [String: Any]
+        XCTAssertEqual(cmd?["duration"] as? Int, 2)
+        XCTAssertEqual(cmd?["temp"] as? Int, 45)
+    }
 }

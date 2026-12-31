@@ -7,7 +7,7 @@ struct FilesView: View {
     @EnvironmentObject var store: AppStore
 
     enum Section: String, CaseIterable { case history = "History", sd = "SD card", importFile = "Import", compare = "Compare", queue = "Queue", library = "Library" }
-    @State private var section = Section.history
+    @State private var section = Section(rawValue: ProcessInfo.processInfo.environment["LANTERN_DOCS_FILES"] ?? "History") ?? .history
 
     var body: some View {
         NavigationStack {

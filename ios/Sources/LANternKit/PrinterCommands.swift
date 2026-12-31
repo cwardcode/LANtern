@@ -156,6 +156,18 @@ public enum PrinterCommand {
                                    "tray_read_option": readOnInsert, "calibrate_remain_flag": remainingEstimate])
     }
 
+    public static func amsDrying(amsId: Int, filament: String, temperature: Int, hours: Int) -> [String: Any] {
+        print("ams_filament_drying", ["ams_id": amsId, "mode": 1, "filament": filament, "temp": temperature,
+                                      "duration": hours, "humidity": 0, "rotate_tray": false,
+                                      "cooling_temp": 50, "close_power_conflict": false])
+    }
+
+    public static func stopDrying(amsId: Int) -> [String: Any] {
+        print("ams_filament_drying", ["ams_id": amsId, "mode": 0, "filament": "", "temp": 0,
+                                      "duration": 0, "humidity": 0, "rotate_tray": false,
+                                      "cooling_temp": 0, "close_power_conflict": false])
+    }
+
 
     public static func data(_ message: [String: Any]) -> Data {
         (try? JSONSerialization.data(withJSONObject: message)) ?? Data()

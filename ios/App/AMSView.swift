@@ -11,6 +11,7 @@ extension AMSTray {
 struct AMSView: View {
     @EnvironmentObject var store: AppStore
     @State private var editing: AMSTray?
+    @State private var dryingUnit: Int?
 
     var body: some View {
         NavigationStack {
@@ -40,9 +41,10 @@ struct AMSView: View {
                             if let remaining = store.status.drying[unit.id] {
                                 Text("Drying remaining: \(remaining) min").font(.caption)
                             }
-                            if unit.id == 128 || unit.id == 129 {
-                                Text("AMS drying commands are disabled until verified on this unit. Use the printer screen.")
-                                    .font(.caption).foregroundStyle(.secondary)
+                            if unit.id >= 128 && unit.id <= 135 || store.status.amsHardware[unit.id]?.contains("AMS") == true {
+                                Text("Drying controls are experimental until verified on this hardware.").font(.caption).foregroundStyle(.secondary)
+                                Button("Drying controls") { dryingUnit = unit.id }.buttonStyle(.bordered).disabled(!store.status.remoteDrying)
+                                if !store.status.remoteDrying { Text("This firmware does not report remote drying support.").font(.caption) }
                             }
                             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 10) {
                                 ForEach(unit.trays) { slot($0) }
@@ -79,6 +81,7 @@ struct AMSView: View {
             .screenBackground()
             .navigationTitle("Filament")
             .sheet(item: $editing) { TrayEditor(tray: $0) }
+            .sheet(item: Binding(get: { dryingUnit.map { DryingUnit(id: $0) } }, set: { dryingUnit = $0?.id })) { DryingSheet(unit: $0.id) }
         }
     }
 
@@ -105,6 +108,38 @@ struct AMSView: View {
             )
         }
         .disabled(!t.supportsLegacyMapping && t.id != PrinterCommand.externalSpool)
+    }
+}
+
+struct DryingUnit: Identifiable { let id: Int }
+
+struct DryingSheet: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) var dismiss
+    let unit: Int
+    @State private var filament = "PLA"
+    @State private var temp = 45
+    @State private var duration = 1
+    @State private var confirm = false
+    var body: some View {
+        NavigationStack {
+            Form {
+                Text("Experimental: confirm this is an AMS-HT or AMS 2 Pro and that the printer is supervised. Follow filament manufacturer limits.")
+                    .font(.footnote).foregroundStyle(.orange)
+                Picker("Filament", selection: $filament) {
+                    ForEach(["PLA", "PETG", "ABS", "ASA", "TPU", "PA"], id: \.self) { Text($0) }
+                }
+                Stepper("Temperature \(temp)°C", value: $temp, in: 45...90)
+                Stepper("Duration \(duration) h", value: $duration, in: 1...12)
+                if let reasons = store.status.dryingReasons[unit], !reasons.isEmpty { Text("Printer drying block codes: \(reasons.map(String.init).joined(separator: ", "))").font(.caption) }
+                Button("Start drying") { confirm = true }.disabled(store.status.isPrinting || !store.status.remoteDrying)
+                Button("Stop drying") { store.send(PrinterCommand.stopDrying(amsId: unit)); dismiss() }
+            }
+            .navigationTitle("AMS drying")
+            .confirmationDialog("Start drying on AMS \(unit)? The dryer will heat.", isPresented: $confirm) {
+                Button("Start drying") { store.send(PrinterCommand.amsDrying(amsId: unit, filament: filament, temperature: temp, hours: duration)); dismiss() }
+            }
+        }
     }
 }
 

@@ -55,6 +55,9 @@ public struct PrinterSnapshot: Sendable {
     public var error: String?
     public var received: Date?
     public init() {}
+    public init(status: PrinterStatus, connected: Bool, received: Date?) {
+        self.status = status; self.connected = connected; self.received = received
+    }
     public var fresh: Bool { received.map { Date().timeIntervalSince($0) < 60 } ?? false }
 }
 
