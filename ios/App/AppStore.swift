@@ -549,6 +549,7 @@ final class AppStore: ObservableObject {
     private func syncJournal(_ id: UUID, printer: UUID?) {
         guard let printer, let profile = printers.first(where: { $0.id == printer }), !profile.serial.isEmpty,
               let proxy = proxy(for: profile), !journalSync.contains(id), let record = library.history.first(where: { $0.id == id }) else { return }
+        guard !library.history.contains(where: { $0.printerID == printer && $0.title == record.title && $0.date > record.date }) else { return }
         journalSync.insert(id)
         Task { [weak self] in
             defer { self?.journalSync.remove(id) }

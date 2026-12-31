@@ -131,6 +131,7 @@ final class LibraryTests: XCTestCase {
         lib.record(a)
         XCTAssertEqual(lib.successful(model: "site:1", title: "different")?.id, a.id)
         XCTAssertNil(lib.successful(model: "site:2", title: "different"))
+        XCTAssertNil(lib.successful(model: "site:2", title: "Cube"))
         let copy = try JSONDecoder().decode(Library.self, from: JSONEncoder().encode(lib))
         XCTAssertEqual(copy, lib)
         var b = PrintRecord(title: "Cube", source: "import", sdPath: "a", md5: "m")

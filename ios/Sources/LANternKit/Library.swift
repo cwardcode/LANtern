@@ -216,7 +216,7 @@ public struct Library: Codable, Equatable, Sendable {
     public func successful(model: String?, title: String, printer: UUID? = nil) -> PrintRecord? {
         func eligible(_ r: PrintRecord) -> Bool { r.state == .finished && r.preset != nil && (printer == nil || r.printerID == printer) }
         if let model, let record = history.first(where: { $0.modelID == model && eligible($0) }) { return record }
-        return history.first { $0.title == title && eligible($0) }
+        return history.first { $0.title == title && eligible($0) && (model == nil || $0.modelID == nil) }
     }
 }
 
