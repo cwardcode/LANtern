@@ -92,7 +92,7 @@ public enum PrinterCommand {
         ["camera": ["sequence_id": "0", "command": "ipcam_record_set", "control": on ? "enable" : "disable"]]
     }
 
-    public struct PrintOptions: Sendable {
+    public struct PrintOptions: Codable, Equatable, Hashable, Sendable {
         public var bedLeveling = true, flowCalibration = true, vibrationCalibration = true
         public var layerInspect = true, timelapse = false
         public var bedType = "auto"
@@ -108,9 +108,10 @@ public enum PrinterCommand {
 
     /// Start (or reprint) a sliced file already on the printer; `sdPath` is relative to the SD card root.
     public static func startPrint(sdPath: String, md5: String, subtask: String, plate: Int = 1,
-                                  amsMapping: [Int], options: PrintOptions = .init()) -> [String: Any] {
+                                  amsMapping: [Int], options: PrintOptions = .init(), sequenceID: String = "0") -> [String: Any] {
         let clean = sdPath.hasPrefix("/") ? String(sdPath.dropFirst()) : sdPath
         return print("project_file", [
+            "sequence_id": sequenceID,
             "param": "Metadata/plate_\(plate).gcode",
             "project_id": "0", "profile_id": "0", "task_id": "0", "subtask_id": "0",
             "subtask_name": subtask, "file": "",

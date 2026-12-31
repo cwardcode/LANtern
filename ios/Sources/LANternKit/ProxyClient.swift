@@ -28,6 +28,9 @@ public struct FilamentUse: Codable, Identifiable, Hashable, Sendable {
     public let color: String
     public let usedG: Double
     enum CodingKeys: String, CodingKey { case id, type, color, usedG = "used_g" }
+    public init(id: Int, type: String, color: String, usedG: Double) {
+        self.id = id; self.type = type; self.color = color; self.usedG = usedG
+    }
 }
 
 public struct SliceJob: Codable, Sendable {
@@ -185,10 +188,11 @@ public struct ProxyClient: Sendable {
         public var supports: Bool?
         public var walls: Int?
         public var bedType: String?
+        public var colors: [String]?
         public init(layerHeight: Double? = nil, infill: Int? = nil, supports: Bool? = nil, walls: Int? = nil,
-                    bedType: String? = nil) {
+                    bedType: String? = nil, colors: [String]? = nil) {
             self.layerHeight = layerHeight; self.infill = infill; self.supports = supports; self.walls = walls
-            self.bedType = bedType
+            self.bedType = bedType; self.colors = colors
         }
     }
 
@@ -200,6 +204,7 @@ public struct ProxyClient: Sendable {
         let supports: Bool?
         let walls: Int?
         let bed_type: String?
+        let colors: [String]?
     }
 
     public func createJob(model: ModelSummary, file: ModelFile, filaments: [String],
@@ -208,7 +213,7 @@ public struct ProxyClient: Sendable {
                            file_name: file.name, title: model.title, filaments: filaments,
                            layer_height: options.layerHeight, infill: options.infill,
                            supports: options.supports, walls: options.walls,
-                           bed_type: options.bedType)
+                           bed_type: options.bedType, colors: options.colors)
         return try JSONDecoder().decode(SliceJob.self, from: try await request("api/jobs", method: "POST", body: body))
     }
 
@@ -223,6 +228,7 @@ public struct ProxyClient: Sendable {
         if let v = options.supports { q.append(.init(name: "supports", value: v ? "true" : "false")) }
         if let v = options.walls { q.append(.init(name: "walls", value: String(v))) }
         if let v = options.bedType { q.append(.init(name: "bed_type", value: v)) }
+        if let colors = options.colors { q.append(.init(name: "colors", value: colors.joined(separator: ","))) }
         if !title.isEmpty { q.append(.init(name: "title", value: title)) }
         if !member.isEmpty { q.append(.init(name: "member", value: member)) }
         if plate != 1 { q.append(.init(name: "plate", value: String(plate))) }
@@ -236,6 +242,86 @@ public struct ProxyClient: Sendable {
         return try JSONDecoder().decode(ModelInspection.self, from: try await upload("api/models/inspect", query: q, data: data))
     }
 
+    public struct Profiles: Codable, Sendable {
+        public let filaments: [String]
+    }
+
+    public func profiles() async throws -> Profiles {
+        try JSONDecoder().decode(Profiles.self, from: try await request("api/profiles"))
+    }
+
+    public struct MeshObject: Codable, Identifiable, Sendable {
+        public struct Triangle: Codable, Sendable {
+            public let v: [Int]
+            public let color: Int
+        }
+        public let id: Int
+        public let name: String
+        public let vertices: [[Double]]
+        public let triangles: [Triangle]
+    }
+
+    public func mesh(name: String, data: Data) async throws -> [MeshObject] {
+        struct Reply: Decodable { let objects: [MeshObject] }
+        return try JSONDecoder().decode(Reply.self, from: try await multipart("api/models/mesh", name: name, data: data)).objects
+    }
+
+    public func paint(name: String, data: Data, colors: [Int: [Int: Int]]) async throws -> Data {
+        let encoded = try JSONEncoder().encode(colors)
+        return try await multipart("api/models/paint", name: name, data: data, colors: String(decoding: encoded, as: UTF8.self))
+    }
+
+    public struct GCodeComparison: Codable, Sendable {
+        public struct Value: Codable, Identifiable, Sendable {
+            public var id: String { key }
+            public let key, label, left, right: String
+        }
+        public let values: [Value]
+        public let startDiff, endDiff: String
+        public let leftPlate, rightPlate: Int
+        public let leftPlates, rightPlates: [Int]
+        enum CodingKeys: String, CodingKey {
+            case values, startDiff = "start_diff", endDiff = "end_diff", leftPlate = "left_plate", rightPlate = "right_plate",
+                 leftPlates = "left_plates", rightPlates = "right_plates"
+        }
+    }
+
+    public func compare(leftName: String, left: Data, rightName: String, right: Data,
+                        leftPlate: Int = 1, rightPlate: Int = 1) async throws -> GCodeComparison {
+        let data = try await multipart("api/models/compare", name: leftName, data: left, second: (rightName, right),
+                                       query: [.init(name: "left_plate", value: String(leftPlate)),
+                                               .init(name: "right_plate", value: String(rightPlate))])
+        return try JSONDecoder().decode(GCodeComparison.self, from: data)
+    }
+
+    private func multipart(_ path: String, name: String, data: Data, second: (String, Data)? = nil,
+                           colors: String? = nil, query: [URLQueryItem] = []) async throws -> Data {
+        var c = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
+        if !query.isEmpty { c.queryItems = query }
+        var req = URLRequest(url: c.url!); req.httpMethod = "POST"; req.timeoutInterval = 300
+        if !token.isEmpty { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        let boundary = "LANtern-\(UUID().uuidString)"
+        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        var body = Data()
+        func field(_ key: String, _ value: String) {
+            body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(key)\"\r\n\r\n\(value)\r\n".utf8))
+        }
+        func file(_ key: String, _ name: String, _ data: Data) {
+            let safe = name.replacingOccurrences(of: "\"", with: "_").replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
+            body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(key)\"; filename=\"\(safe)\"\r\nContent-Type: application/octet-stream\r\n\r\n".utf8))
+            body.append(data); body.append(Data("\r\n".utf8))
+        }
+        file(second == nil ? "file" : "left", name, data)
+        if let second { file("right", second.0, second.1) }
+        if let colors { field("colors", colors) }
+        body.append(Data("--\(boundary)--\r\n".utf8)); req.httpBody = body
+        let (reply, response) = try await URLSession.shared.data(for: req)
+        if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+            throw ProxyError.http(http.statusCode, String(data: reply, encoding: .utf8) ?? "")
+        }
+        return reply
+    }
+
     private func upload(_ path: String, query: [URLQueryItem], data: Data) async throws -> Data {
         do {
             return try await request(path, query: query, method: "POST", rawBody: data)
@@ -247,6 +333,7 @@ public struct ProxyClient: Sendable {
 
     /// Render of a sliced job's plate, as PNG.
     public func jobPreview(_ id: String) async throws -> Data { try await request("api/jobs/\(id)/preview") }
+    public func jobResult(_ id: String) async throws -> Data { try await request("api/jobs/\(id)/result") }
 
     static func zipChoices(_ body: String) -> [String]? {
         struct Reply: Decodable { struct Detail: Decodable { let choose: [String] }; let detail: Detail }

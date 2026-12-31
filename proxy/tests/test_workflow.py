@@ -1,0 +1,95 @@
+import io
+import json
+import struct
+import zipfile
+import xml.etree.ElementTree as ET
+
+from fastapi.testclient import TestClient
+
+from app import config, jobs, mesh, slicer, threemf
+from app.main import app
+
+
+def stl():
+    data = bytearray(80 + 4 + 50)
+    struct.pack_into("<I", data, 80, 1)
+    struct.pack_into("<12fH", data, 84, 0, 0, 1, 0, 0, 0, 20, 0, 0, 0, 20, 0, 0)
+    return bytes(data)
+
+
+def gcode(path, plate=1, settings="", end=""):
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr(f"Metadata/plate_{plate}.gcode", f"; HEADER_BLOCK_START\n{settings}\n; EXECUTABLE_BLOCK_START\nG28\n; start printing object\nG1 X1\n; END_PRINT\n{end}\n")
+
+
+def test_stl_paint_geometry_and_api(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    objects = mesh.objects(stl(), "cube.stl")
+    assert len(objects) == 1 and len(objects[0]["triangles"]) > 1
+    assert all(len(t["v"]) == 3 for t in objects[0]["triangles"])
+    output = mesh.paint(stl(), "cube.stl", {"1": {"0": 2, "1": 3}})
+    with zipfile.ZipFile(io.BytesIO(output)) as z:
+        root = ET.fromstring(z.read(mesh.MODEL))
+        assert root.find(".//{*}metadata").text.startswith("BambuStudio")
+        triangles = root.findall(".//{*}triangle")
+        assert [t.get("paint_color") for t in triangles[:2]] == ["8", "0C"]
+        assert len(triangles) == len(objects[0]["triangles"])
+    client = TestClient(app)
+    r = client.post("/api/models/mesh", files={"file": ("cube.stl", stl())})
+    assert r.status_code == 200 and r.json()["objects"][0]["id"] == 1
+    r = client.post("/api/models/paint", files={"file": ("cube.stl", stl())}, data={"colors": '{"1":{"0":2}}'})
+    assert r.status_code == 200 and r.content.startswith(b"PK")
+    assert client.post("/api/models/paint", files={"file": ("cube.stl", stl())}, data={"colors": '{"1":{"0":9}}'}).status_code == 422
+
+
+def test_existing_3mf_paint_preserves_other_objects(tmp_path):
+    src = tmp_path / "input.3mf"
+    with zipfile.ZipFile(src, "w") as z:
+        z.writestr(mesh.MODEL, '<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices><triangles><triangle v1="0" v2="1" v3="2" pid="9"/></triangles></mesh></object><object id="2"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/><vertex x="0" y="1" z="0"/></vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object></resources></model>')
+        z.writestr("other.txt", "preserved")
+    output = mesh.paint(src.read_bytes(), src.name, {"1": {"0": 2}})
+    with zipfile.ZipFile(io.BytesIO(output)) as z:
+        assert z.read("other.txt") == b"preserved"
+        root = ET.fromstring(z.read(mesh.MODEL))
+        objects = root.findall(".//{*}object")
+        assert objects[0].find(".//{*}triangle").get("pid") == "9"
+        assert objects[0].find(".//{*}triangle").get("paint_color") == "8"
+        assert objects[1].find(".//{*}triangle").get("paint_color") is None
+    assert len(mesh.objects(src.read_bytes(), src.name)) == 2
+
+
+def test_compare_sliced_settings_and_gcode(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    a, b = tmp_path / "a.3mf", tmp_path / "b.3mf"
+    gcode(a, settings="; filament_type = PLA\n; retraction_length = 0.8\n; wipe = 1", end="G1 E-2")
+    gcode(b, plate=2, settings="; filament_type = PETG\n; retraction_length = 1.2\n; wipe = 0", end="G1 E-4")
+    out = threemf.compare(a, b, 1, 2)
+    assert out["left_plate"] == 1 and out["right_plate"] == 2
+    values = {v["key"]: v for v in out["values"]}
+    assert values["retraction_length"]["left"] == "0.8" and values["retraction_length"]["right"] == "1.2"
+    assert "G1 E-2" in out["end_diff"] and "G1 E-4" in out["end_diff"]
+    client = TestClient(app)
+    r = client.post("/api/models/compare", files={"left": ("a.3mf", a.read_bytes()), "right": ("b.3mf", b.read_bytes())},
+                    params={"left_plate": 1, "right_plate": 2})
+    assert r.status_code == 200 and r.json()["right_plate"] == 2
+
+
+def test_color_cache_changes_and_cli_flags(tmp_path, monkeypatch):
+    src = tmp_path / "a.stl"; src.write_bytes(stl())
+    key = jobs.cache_key(src, "M", "P", ["A", "A"], {}, colors=["#FFFFFF", "#FF0000"])
+    assert key != jobs.cache_key(src, "M", "P", ["A", "A"], {}, colors=["#FFFFFF", "#0000FF"])
+    assert jobs.cache_key(src, "M", "P", ["A", "A"], {}) != key
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    import asyncio
+    calls = []
+    class Proc:
+        returncode = 0
+        async def communicate(self): return b"", b""
+    async def exec_(*args, **kw):
+        calls.append(args)
+        (tmp_path / "result.gcode.3mf").write_bytes(b"")
+        return Proc()
+    monkeypatch.setattr(slicer.profiles, "write_flat", lambda kind, name, dest, *a: dest)
+    monkeypatch.setattr(slicer.asyncio, "create_subprocess_exec", exec_)
+    asyncio.run(slicer.slice_model(src, tmp_path, "M", "P", ["A", "A"], colors=["#FFFFFF", "#FF0000"]))
+    assert "--filament-colour" in calls[0] and "#FFFFFF;#FF0000" in calls[0]

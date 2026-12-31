@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 struct HistoryView: View {
     @EnvironmentObject var store: AppStore
     @State private var reprinting: PrintRecord?
+    @State private var usageRecord: PrintRecord?
 
     var body: some View {
         List {
@@ -18,12 +19,25 @@ struct HistoryView: View {
                             Text(r.title).font(.subheadline.weight(.semibold)).lineLimit(2)
                             Text("\(r.source.capitalized) · \(r.date.formatted(date: .abbreviated, time: .shortened))")
                                 .font(.caption).foregroundStyle(.secondary)
+                            if r.state != nil {
+                                Text("\(r.stateLabel)\(r.progress > 0 ? " · \(r.progress)%" : "")")
+                                    .font(.caption).foregroundStyle(r.state == .failed || r.state == .rejected ? .red : .secondary)
+                            }
+                            if let reason = r.reason { Text(reason).font(.caption).foregroundStyle(.red).lineLimit(2) }
                         }
                         Spacer()
                         Image(systemName: "arrow.clockwise").foregroundStyle(Color.accentGreen)
                     }
                 }
                 .buttonStyle(.plain)
+                .swipeActions {
+                    if r.state == .failed || r.state == .stopped {
+                        Button("Usage") { usageRecord = r }.tint(.orange)
+                    }
+                    if let preset = r.preset {
+                        Button("Save preset") { store.savePreset(preset) }.tint(.accentGreen)
+                    }
+                }
             }
             .onDelete { store.library.history.remove(atOffsets: $0) }
         }
@@ -34,6 +48,7 @@ struct HistoryView: View {
             }
         }
         .sheet(item: $reprinting) { ReprintSheet(record: $0) }
+        .sheet(item: $usageRecord) { UsageSheet(record: $0) }
     }
 
     @ViewBuilder func thumb(_ r: PrintRecord) -> some View {
@@ -58,6 +73,7 @@ struct ReprintSheet: View {
     @State private var loading = true
     @State private var info: ProxyClient.PrinterFileInfo?
     @State private var plate: Int?
+    @State private var saving = false
 
     var trays: [AMSTray] { store.status.ams.flatMap(\.trays).filter { $0.supportsLegacyMapping && !$0.type.isEmpty } }
 
@@ -101,7 +117,11 @@ struct ReprintSheet: View {
                                 Label("Reprint", systemImage: "play.fill").frame(maxWidth: .infinity).padding(.vertical, 6)
                             }
                             .buttonStyle(.borderedProminent).tint(.accentGreen)
+                            .disabled(store.status.isPrinting || store.status.isPaused)
                         }
+                    }
+                    if record.preset != nil {
+                        Button("Save these settings as a preset") { saving = true }.buttonStyle(.bordered)
                     }
                 }
                 .padding()
@@ -110,8 +130,12 @@ struct ReprintSheet: View {
             .navigationTitle(record.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .sheet(isPresented: $saving) {
+                if let preset = record.preset { PresetSheet(preset: preset) }
+            }
             .task {
                 plate = record.plate
+                options = record.preset?.options ?? PrinterCommand.PrintOptions()
                 await load()
             }
         }
@@ -130,7 +154,7 @@ struct ReprintSheet: View {
             let info = reply
             usage = info.filamentInfo
             md5 = info.md5
-            mapping = FilamentMapper.suggest(needed: usage, trays: trays)
+            mapping = record.mapping?.count == usage.count ? record.mapping ?? [] : FilamentMapper.suggest(needed: usage, trays: trays)
             if mapping.isEmpty { mapping = usage.map { _ in PrinterCommand.externalSpool } }
         } catch {
             self.error = "The file is no longer on the printer. \(error.localizedDescription)"
@@ -174,14 +198,27 @@ struct ImportView: View {
     @State private var preview: Data?
     @State private var inspecting = false
     @State private var inspected: String?
+    @State private var filament = "Bambu PLA Basic @BBL X1C"
+    @State private var profiles: [String] = []
+    @State private var selectedPreset: UUID?
+    @State private var saving = false
+    @State private var painting = false
+    @State private var painted: Data?
+    @State private var paintCount = 1
+    @State private var palette = ["FFFFFF", "FF0000", "0000FF", "FFFF00"]
     @AppStorage(SliceOptionsEditor.plateKey) private var bedType = SliceOptionsEditor.defaultPlate
 
     /// Anything that changes the sliced result.
     var sliceSettings: String {
-        "\(material) \(layerHeight) \(infill) \(supportsOn) \(supports) \(plate) \(arrange) \(bedType)"
+        "\(material) \(filament) \(layerHeight) \(infill) \(supportsOn) \(supports) \(plate) \(arrange) \(bedType) \(paintCount)"
     }
 
     var trays: [AMSTray] { store.status.ams.flatMap(\.trays).filter { $0.supportsLegacyMapping && !$0.type.isEmpty } }
+
+    var preset: PrintPreset {
+        .init(name: model?.title ?? name, material: material, filament: filament, layerHeight: layerHeight, infill: infill,
+              supportsOn: supportsOn, supports: supports, bedType: bedType, options: options)
+    }
 
     var body: some View {
         ScrollView {
@@ -195,7 +232,21 @@ struct ImportView: View {
                         ForEach(PrintView.materials, id: \.self) { Text($0) }
                     }
                     .pickerStyle(.segmented)
+                    .onChange(of: material) { filament = PrintView.profile(for: material) }
+                    if !store.presets.isEmpty {
+                        Picker("Saved preset", selection: $selectedPreset) {
+                            Text("None").tag(Optional<UUID>.none)
+                            ForEach(store.presets) { Text($0.name).tag(Optional($0.id)) }
+                        }
+                        .onChange(of: selectedPreset) { if let p = store.presets.first(where: { $0.id == selectedPreset }) { apply(p) } }
+                    }
+                    Picker("Filament profile", selection: $filament) {
+                        ForEach(Array(Set([PrintView.profile(for: material), filament] + profiles.filter {
+                            $0.contains("@BBL X1C") && $0.uppercased().contains(material.uppercased())
+                        })).sorted(), id: \.self) { Text($0.replacingOccurrences(of: " @BBL X1C", with: "")).tag($0) }
+                    }
                     SliceOptionsEditor(layerHeight: $layerHeight, infill: $infill, supportsOn: $supportsOn, supports: $supports)
+                    Button("Save as preset") { saving = true }.buttonStyle(.bordered)
                     if let inspection {
                         if inspection.plates.count > 1 {
                             PlatePicker(plates: inspection.plates, selection: $plate)
@@ -208,6 +259,10 @@ struct ImportView: View {
                     }
                     if let file {
                         Label(file.lastPathComponent, systemImage: "doc").font(.footnote).lineLimit(2)
+                        if file.pathExtension.lowercased() == "stl" || file.pathExtension.lowercased() == "3mf" && !file.lastPathComponent.lowercased().contains(".gcode.") {
+                            Button { painting = true } label: { Label(painted == nil ? "Paint colours" : "Edit colours", systemImage: "paintbrush.pointed") }
+                                .buttonStyle(.bordered)
+                        }
                         Button { Task { await slice(file) } } label: {
                             Label("Slice", systemImage: "wand.and.stars").frame(maxWidth: .infinity).padding(.vertical, 6)
                         }
@@ -236,6 +291,7 @@ struct ImportView: View {
                             Label("Start print", systemImage: "play.fill").frame(maxWidth: .infinity).padding(.vertical, 6)
                         }
                         .buttonStyle(.borderedProminent).tint(.accentGreen).disabled(hasDuplicateSlots)
+                            .disabled(store.status.isPrinting || store.status.isPaused)
                     }
                 }
             }
@@ -243,11 +299,20 @@ struct ImportView: View {
         }
         .screenBackground()
         .navigationTitle(downloaded ? "Print" : "Import")
+        .sheet(isPresented: $saving) { PresetSheet(preset: preset) }
+        .sheet(isPresented: $painting) {
+            if let file {
+                PaintView(file: file, data: painted, palette: $palette) { data, count in
+                    painted = data; paintCount = count; job = nil
+                }
+            }
+        }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
             if case .success(let urls) = result, let url = urls.first {
                 file = url
                 job = nil; status = nil
                 member = ""; inspection = nil; inspected = nil
+                painted = nil; paintCount = 1
             }
         }
         .confirmationDialog("Which file?", isPresented: Binding(get: { !zipNames.isEmpty }, set: { if !$0 { zipNames = [] } }),
@@ -260,6 +325,7 @@ struct ImportView: View {
             }
         }
         .task(id: file) { await inspect() }
+        .task { await loadProfiles() }
         .onChange(of: sliceSettings) {
             if job != nil { job = nil; status = nil }
         }
@@ -268,6 +334,18 @@ struct ImportView: View {
     var hasDuplicateSlots: Bool {
         let real = mapping.filter { $0 != PrinterCommand.externalSpool }
         return Set(real).count != real.count
+    }
+
+    func apply(_ p: PrintPreset) {
+        material = p.material; filament = p.filament; layerHeight = p.layerHeight; infill = p.infill
+        supportsOn = p.supportsOn; supports = p.supports; bedType = p.bedType; options = p.options
+    }
+
+    func loadProfiles() async {
+        guard let proxy = store.proxy else { return }
+        do { profiles = try await proxy.profiles().filaments }
+        catch where error.isCancellation {}
+        catch { status = "Couldn't load filament profiles: \(error.localizedDescription)" }
     }
 
     func read(_ url: URL) throws -> Data {
@@ -303,16 +381,18 @@ struct ImportView: View {
         done = false; job = nil; preview = nil; busy = true
         defer { busy = false }
         do {
-            let data = try read(url)
+            let data = try painted ?? read(url)
             name = url.lastPathComponent
             status = "Uploading and slicing…"
             let opts = ProxyClient.SliceOptions(layerHeight: layerHeight > 0 ? layerHeight : nil,
                                                 infill: infill > 0 ? Int(infill) : nil,
                                                 supports: supportsOn ? supports : nil,
-                                                bedType: SliceOptionsEditor.selectedPlate)
-            var j = try await proxy.importFile(name: name, data: data, filaments: [PrintView.profile(for: material)],
+                                                bedType: bedType,
+                                                colors: paintCount > 1 ? palette.prefix(paintCount).map { "#\($0)" } : nil)
+            var j = try await proxy.importFile(name: painted == nil ? name : "painted.3mf", data: data,
+                                               filaments: (0..<max(1, paintCount)).map { _ in filament },
                                                options: opts, title: model?.title ?? "", member: member,
-                                               plate: plate, arrange: arrange)
+                                               plate: plate, arrange: arrange || painted != nil)
             while !["done", "failed"].contains(j.state) {
                 try await Task.sleep(for: .seconds(2))
                 j = try await proxy.job(j.id)
@@ -320,6 +400,7 @@ struct ImportView: View {
             if j.state == "failed" { status = j.error ?? "Slicing failed"; return }
             preview = try? await proxy.jobPreview(j.id)
             job = j
+            store.rememberSlice(j)
             mapping = FilamentMapper.suggest(needed: j.filamentInfo, trays: trays)
             if mapping.isEmpty { mapping = [trays.first?.id ?? PrinterCommand.externalSpool] }
             status = "Sliced \(member.isEmpty ? name : member)"
@@ -338,8 +419,10 @@ struct ImportView: View {
         do {
             status = "Uploading to printer…"
             let up = try await proxy.upload(jobId: job.id, printerIP: store.printerIP, accessCode: store.accessCode)
-            guard store.launch(PrintRecord(title: job.title, source: model?.provider ?? "import", sdPath: up.remoteName,
-                                           md5: up.md5, thumbnail: model?.thumbnail, filaments: job.filamentInfo, plate: job.plate), mapping: mapping, options: options) else {
+            var record = PrintRecord(title: job.title, source: model?.provider ?? "import", sdPath: up.remoteName,
+                                     md5: up.md5, thumbnail: model?.thumbnail, filaments: job.filamentInfo, plate: job.plate)
+            record.preset = preset
+            guard store.launch(record, mapping: mapping, options: options) else {
                 status = store.lastError ?? "Unable to send the print request"
                 return
             }

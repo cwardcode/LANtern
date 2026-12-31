@@ -42,7 +42,7 @@ def sanitize_3mf(model: Path, dest: Path) -> Path:
 
 
 async def slice_model(model: Path, outdir: Path, machine: str, process: str, filaments: list[str],
-                      overrides: dict | None = None, plate: int = 1, arrange: bool = False) -> Path:
+                      overrides: dict | None = None, plate: int = 1, arrange: bool = False, colors: list[str] | None = None) -> Path:
     """Slice an STL/3MF/STEP with OrcaSlicer's CLI and return the .gcode.3mf path."""
     work = outdir / "profiles"
     work.mkdir(parents=True, exist_ok=True)
@@ -63,6 +63,7 @@ async def slice_model(model: Path, outdir: Path, machine: str, process: str, fil
         "--export-3mf", out_name,
         "--load-settings", f"{m};{p}",
         "--load-filaments", ";".join(str(f) for f in fl),
+        *(["--filament-colour", ";".join(colors)] if colors else []),
         str(await asyncio.to_thread(sanitize_3mf, model, work / model.name)),
     ]
     proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)

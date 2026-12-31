@@ -3,6 +3,7 @@ import io
 import json
 import re
 import zipfile
+import difflib
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -194,3 +195,70 @@ def print_objects(path: Path, plate: int = 1) -> list[dict]:
             item.update(x=round(x0, 4), y=round(1 - y1, 4), w=round(x1 - x0, 4), h=round(y1 - y0, 4))
         out.append(item)
     return out
+
+
+_SETTING = re.compile(r"^;\s*([\w ]+)\s*[:=]\s*(.*?)\s*$")
+_COMPARE = {
+    "filament_type": "Filament type", "filament_settings_id": "Filament profile",
+    "nozzle_temperature_initial_layer": "First-layer nozzle temperature",
+    "nozzle_temperature": "Nozzle temperature", "bed_temperature_initial_layer": "First-layer bed temperature",
+    "bed_temperature": "Bed temperature", "retraction_length": "Retraction length",
+    "retraction_speed": "Retraction speed", "filament_retraction_length": "Filament retraction length",
+    "filament_retraction_speed": "Filament retraction speed", "wipe": "Wipe",
+    "wipe_distance": "Wipe distance", "filament_wipe": "Filament wipe",
+    "z_hop": "Z hop", "filament_z_hop": "Filament Z hop", "filament_flow_ratio": "Flow ratio",
+    "first_layer_speed": "First-layer speed", "outer_wall_speed": "Outer wall speed",
+}
+
+
+def _gcode(path: Path, plate: int) -> tuple[list[str], list[int]]:
+    try:
+        with zipfile.ZipFile(path) as z:
+            available = gcode_plates(path)
+            if not available: return [], []
+            chosen = plate if plate in available else available[0]
+            return z.read(f"Metadata/plate_{chosen}.gcode").decode("utf-8", errors="replace").splitlines(), available
+    except (zipfile.BadZipFile, KeyError):
+        return [], []
+
+
+def _settings(lines):
+    found = {}
+    for line in lines:
+        if line.strip() == "; EXECUTABLE_BLOCK_START": break
+        m = _SETTING.match(line)
+        if m:
+            key = m[1].strip().replace(" ", "_")
+            if key not in found: found[key] = m[2]
+    return found
+
+
+def _commands(lines):
+    commands = [i for i, line in enumerate(lines) if line and line[0] in "GMT" and not line.startswith("G-code")]
+    if not commands: return [], []
+    start = next((i for i, line in enumerate(lines) if "EXECUTABLE_BLOCK_START" in line), None)
+    if start is None: start = commands[0]
+    object = next((i for i, line in enumerate(lines) if re.search(r";\s*start printing object|; CHANGE_LAYER|; LAYER_CHANGE|; LAYER:|;TYPE:", line, re.I)), None)
+    end = next((i for i, line in enumerate(lines) if re.search(r";\s*(end print|end_print|end gcode|end_gcode)|; EXECUTABLE_BLOCK_END", line, re.I)), None)
+    if end is None:
+        end = max(start, len(lines) - 35)
+    return lines[start:min(object or end, start + 100)], lines[max(end, len(lines) - 45):]
+
+
+def compare(left: Path, right: Path, left_plate: int = 1, right_plate: int = 1) -> dict:
+    a, ap = _gcode(left, left_plate); b, bp = _gcode(right, right_plate)
+    if not a or not b:
+        raise ValueError("Both files must contain sliced G-code. Choose a .gcode.3mf for each side.")
+    sa, sb = _settings(a), _settings(b)
+    values = []
+    for k, label in _COMPARE.items():
+        values.append({"key": k, "label": label, "left": sa.get(k, ""), "right": sb.get(k, "")})
+    for k in sorted((sa.keys() | sb.keys()) - _COMPARE.keys()):
+        if any(word in k for word in ("retract", "wipe", "z_hop", "purge", "filament_start_gcode", "filament_end_gcode")):
+            values.append({"key": k, "label": k.replace("_", " ").capitalize(), "left": sa.get(k, ""), "right": sb.get(k, "")})
+    sa, ea = _commands(a); sb, eb = _commands(b)
+    def diff(x, y):
+        return "\n".join(difflib.unified_diff(x, y, fromfile="working", tofile="LANtern", n=2, lineterm=""))
+    return {"left_plate": left_plate if left_plate in ap else ap[0], "right_plate": right_plate if right_plate in bp else bp[0],
+            "values": values, "start_diff": diff(sa, sb), "end_diff": diff(ea, eb),
+            "left_plates": ap, "right_plates": bp}

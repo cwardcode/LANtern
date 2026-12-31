@@ -32,8 +32,11 @@ final class AppStore: ObservableObject {
     private static let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
     private let libraryFile = JSONFile<Library>(AppStore.docs.appendingPathComponent("library.json"))
     private let inventoryFile = JSONFile<Inventory>(AppStore.docs.appendingPathComponent("inventory.json"))
+    private let presetsFile = JSONFile<[PrintPreset]>(AppStore.docs.appendingPathComponent("presets.json"))
     @Published var library = Library() { didSet { libraryFile.save(library) } }
     @Published var inventory = Inventory() { didSet { inventoryFile.save(inventory) } }
+    @Published var presets: [PrintPreset] = [] { didSet { presetsFile.save(presets) } }
+    @Published var lastSlice: SliceJob?
 
     private var mqtt: CocoaMQTT?
     private let liveActivity = LiveActivityManager()
@@ -42,10 +45,28 @@ final class AppStore: ObservableObject {
     init() {
         library = libraryFile.load(default: Library())
         inventory = inventoryFile.load(default: Inventory())
+        presets = presetsFile.load(default: [])
+        if let data = UserDefaults.standard.data(forKey: "lastSlice") { lastSlice = try? JSONDecoder().decode(SliceJob.self, from: data) }
         liveActivity.register = { [weak self] kind, token in
             _ = try? await self?.proxy?.registerPush(kind: kind, token: token)
         }
         liveActivity.observe()
+        Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                self?.expireSubmissions()
+            }
+        }
+    }
+
+    func rememberSlice(_ job: SliceJob) {
+        lastSlice = job
+        UserDefaults.standard.set(try? JSONEncoder().encode(job), forKey: "lastSlice")
+    }
+
+    func savePreset(_ preset: PrintPreset) {
+        if let i = presets.firstIndex(where: { $0.id == preset.id }) { presets[i] = preset }
+        else { presets.insert(preset, at: 0) }
     }
 
     /// The file being printed, if LANtern started it (the printer doesn't report a usable path).
@@ -118,6 +139,7 @@ final class AppStore: ObservableObject {
                 }
                 let before = self.status.gcodeState
                 self.status.apply(report: obj)
+                self.syncHistory()
                 if let p = obj["print"] as? [String: Any], p["gcode_state"] is String {
                     self.hasPrinterStatus = true
                 }
@@ -149,21 +171,55 @@ final class AppStore: ObservableObject {
         warnedLowSlots = low
     }
 
-    /// Sends the print command and records history, then deducts estimated usage from tracked spools.
+    /// Records a submitted attempt; only confirmed progress deducts usage.
     @discardableResult
     func launch(_ record: PrintRecord, mapping: [Int], options: PrinterCommand.PrintOptions) -> Bool {
         let plate = record.plate ?? 1
+        var record = record
+        if record.state != nil { record.retry() }
+        record.state = .submitted
+        record.sequenceID = String(Int.random(in: 100000...999999))
+        record.mapping = mapping
+        record.spoolIDs = mapping.map { inventory.spool(inSlot: $0)?.id }
+        if var preset = record.preset { preset.options = options; record.preset = preset }
         guard send(PrinterCommand.startPrint(sdPath: record.sdPath, md5: record.md5, subtask: record.title,
                                              plate: plate, amsMapping: mapping.map { $0 == PrinterCommand.externalSpool ? -1 : $0 },
-                                             options: options)) else { return false }
+                                             options: options, sequenceID: record.sequenceID ?? "0")) else { return false }
         let active = ActivePrint(title: record.title, sdPath: record.sdPath, plate: plate)
         UserDefaults.standard.set(try? JSONEncoder().encode(active), forKey: "activePrint")
         library.record(record)
-        inventory.deduct(usage: record.filaments, mapping: mapping)
         for s in inventory.lowSpools where s.slot != nil {
             notify("Spool running low", "\(s.name) has about \(Int(s.remainingGrams)) g left.")
         }
         return true
+    }
+
+    private func syncHistory() {
+        guard let i = library.history.firstIndex(where: { r in
+            guard let state = r.state, !r.terminal else { return false }
+            return r.title == status.jobName || (r.sequenceID == status.sequenceID && status.command == "project_file") ||
+                (state == .running || state == .paused || state == .preparing) && status.jobName.isEmpty
+        }) else { return }
+        var record = library.history[i]
+        let before = record.state
+        record.apply(status)
+        if record.started != nil { inventory.settle(&record) }
+        if before != record.state || library.history[i] != record { library.update(record) }
+    }
+
+    private func expireSubmissions() {
+        for var record in library.history where record.state == .submitted || record.state == .accepted {
+            record.timeout()
+            if record.state == .unconfirmed { library.update(record) }
+        }
+    }
+
+    func setUsage(_ record: PrintRecord, grams: [Double]) {
+        guard record.state == .failed || record.state == .stopped, grams.count == record.filaments.count else { return }
+        var record = record
+        record.usageOverride = grams.map { max(0, $0) }
+        inventory.settle(&record)
+        library.update(record)
     }
 
     private func notifyIfNeeded(from old: String, to new: String) {

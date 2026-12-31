@@ -5,7 +5,7 @@ import SwiftUI
 struct FilesView: View {
     @EnvironmentObject var store: AppStore
 
-    enum Section: String, CaseIterable { case history = "History", sd = "SD card", importFile = "Import" }
+    enum Section: String, CaseIterable { case history = "History", sd = "SD card", importFile = "Import", compare = "Compare" }
     @State private var section = Section.history
 
     var body: some View {
@@ -19,6 +19,7 @@ struct FilesView: View {
                 case .history: HistoryView()
                 case .sd: FolderView(path: "/", title: "Files")
                 case .importFile: ImportView()
+                case .compare: CompareView()
                 }
             }
             .navigationTitle("Files")

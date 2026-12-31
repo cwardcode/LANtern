@@ -3,18 +3,21 @@ import base64
 import contextlib
 import io
 import itertools
+import json
 import logging
+import re
 import shutil
 import tempfile
 import zipfile
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response as FastAPIResponse
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, Response as FastAPIResponse, UploadFile
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from . import apns, config, hms, jobs, monitor, printer_ftp, profiles, slicer, threemf
+from . import apns, config, hms, jobs, mesh, monitor, printer_ftp, profiles, slicer, threemf
 from .providers import all_providers
 from .providers.base import ProviderUnsupported
 
@@ -128,16 +131,19 @@ class JobRequest(BaseModel):
     bed_type: str | None = None
     plate: int = Field(default=1, ge=1, le=36)
     arrange: bool = False
+    colors: list[str] = Field(default_factory=list)
 
 
 @app.post("/api/jobs", dependencies=[Depends(auth)])
 async def create_job(req: JobRequest):
     if req.provider not in all_providers():
         raise HTTPException(404, "Unknown provider")
+    if len(req.colors) > 4 or req.colors and len(req.colors) != len(req.filaments) or any(not re.fullmatch(r"#[0-9a-fA-F]{6}", c) for c in req.colors):
+        raise HTTPException(422, "Provide one #RRGGBB colour per filament (up to four).")
     job = jobs.create(req.title, req.filaments)
     overrides = slicer.process_overrides(req.layer_height, req.infill, req.supports, req.walls, req.bed_type)
     jobs.start(job, req.provider, req.model_id, req.file_id, req.file_name, req.machine, req.process,
-               req.filaments, overrides, plate=req.plate, arrange=req.arrange)
+               req.filaments, overrides, plate=req.plate, arrange=req.arrange, colors=req.colors)
     return _view(job)
 
 
@@ -150,6 +156,10 @@ def _view(job: jobs.Job):
 def _get(job_id: str) -> jobs.Job:
     job = jobs.JOBS.get(job_id)
     if not job:
+        if re.fullmatch(r"[a-f0-9]{12}", job_id):
+            result = config.DATA_DIR / "jobs" / job_id / "result.gcode.3mf"
+            if result.is_file():
+                return jobs.Job(id=job_id, state="done", result=result)
         raise HTTPException(404, "Unknown job")
     return job
 
@@ -294,6 +304,45 @@ def _png(data: bytes | None) -> str | None:
     return base64.b64encode(data).decode() if data else None
 
 
+async def _upload(file: UploadFile) -> bytes:
+    data = await file.read(config.MAX_DOWNLOAD_BYTES + 1)
+    if not data or len(data) > config.MAX_DOWNLOAD_BYTES:
+        raise HTTPException(413, "Empty or oversized file")
+    return data
+
+
+@app.post("/api/models/mesh", dependencies=[Depends(auth)])
+async def model_mesh(file: UploadFile = File(...)):
+    data = await _upload(file)
+    try:
+        return {"objects": mesh.objects(data, file.filename or "")}
+    except (ValueError, KeyError, zipfile.BadZipFile, ET.ParseError) as e:
+        raise HTTPException(422, str(e)) from e
+
+
+@app.post("/api/models/paint", dependencies=[Depends(auth)])
+async def paint_model(file: UploadFile = File(...), colors: str = Form(...)):
+    data = await _upload(file)
+    try:
+        return Response(mesh.paint(data, file.filename or "", json.loads(colors)), media_type="application/vnd.ms-package.3dmanufacturing-3dmodel+xml",
+                        headers={"Content-Disposition": 'attachment; filename="painted.3mf"'})
+    except (ValueError, KeyError, zipfile.BadZipFile, ET.ParseError) as e:
+        raise HTTPException(422, str(e)) from e
+
+
+@app.post("/api/models/compare", dependencies=[Depends(auth)])
+async def compare_models(left: UploadFile = File(...), right: UploadFile = File(...),
+                         left_plate: int = Query(1, ge=1, le=36), right_plate: int = Query(1, ge=1, le=36)):
+    a, b = await _upload(left), await _upload(right)
+    with tempfile.TemporaryDirectory(dir=config.DATA_DIR) as tmp:
+        l, r = Path(tmp) / "left.3mf", Path(tmp) / "right.3mf"
+        l.write_bytes(a); r.write_bytes(b)
+        try:
+            return await asyncio.to_thread(threemf.compare, l, r, left_plate, right_plate)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from e
+
+
 def _inspect(filename: str, body: bytes) -> dict:
     with tempfile.TemporaryDirectory(dir=config.DATA_DIR) as tmp:
         path = Path(tmp) / jobs._safe(filename)
@@ -316,7 +365,7 @@ async def import_job(request: Request, filename: str, title: str = "", machine: 
                      process: str = config.DEFAULT_PROCESS, filaments: str = config.DEFAULT_FILAMENT,
                      layer_height: float | None = None, infill: int | None = None,
                      supports: bool | None = None, walls: int | None = None, member: str = "", bed_type: str | None = None,
-                     plate: int = Query(1, ge=1, le=36), arrange: bool = False):
+                     plate: int = Query(1, ge=1, le=36), arrange: bool = False, colors: str = ""):
     """Slice a file the user already has (e.g. downloaded from MakerWorld); the raw file is the request body."""
     filename, body = await _model_upload(request, filename, member)
     fl = [f for f in filaments.split(",") if f]
@@ -325,8 +374,11 @@ async def import_job(request: Request, filename: str, title: str = "", machine: 
     src = job.dir / jobs._safe(filename)
     src.write_bytes(body)
     overrides = slicer.process_overrides(layer_height, infill, supports, walls, bed_type)
+    colors_list = [c for c in colors.split(",") if c]
+    if any(not re.fullmatch(r"#[0-9a-fA-F]{6}", c) for c in colors_list) or len(colors_list) > 4 or colors_list and len(colors_list) != len(fl):
+        raise HTTPException(422, "Provide one #RRGGBB colour per filament (up to four).")
     jobs.start(job, None, "", "", filename, machine, process, fl, overrides,
-               src=src, plate=plate, arrange=arrange)
+               src=src, plate=plate, arrange=arrange, colors=colors_list)
     return _view(job)
 
 

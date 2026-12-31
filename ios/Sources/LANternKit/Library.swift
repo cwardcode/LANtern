@@ -1,6 +1,7 @@
 import Foundation
 
 public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
+    public enum State: String, Codable, Sendable { case submitted, accepted, preparing, running, paused, finished, failed, stopped, rejected, unconfirmed }
     public var id = UUID()
     public var date: Date
     public var title: String
@@ -10,11 +11,126 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
     public var thumbnail: String?
     public var filaments: [FilamentUse]
     public var plate: Int?             // nil means plate 1
+    public var state: State?
+    public var started: Date?
+    public var ended: Date?
+    public var progress = 0
+    public var reason: String?
+    public var sequenceID: String?
+    public var spoolIDs: [UUID?] = []
+    public var deductedGrams: [Double] = []
+    public var usageOverride: [Double]?
+    public var preset: PrintPreset?
+    public var mapping: [Int]?
+
+    enum CodingKeys: String, CodingKey {
+        case id, date, title, source, sdPath, md5, thumbnail, filaments, plate, state, started, ended, progress, reason
+        case sequenceID, spoolIDs, deductedGrams, usageOverride, preset, mapping
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id); date = try c.decode(Date.self, forKey: .date)
+        title = try c.decode(String.self, forKey: .title); source = try c.decode(String.self, forKey: .source)
+        sdPath = try c.decode(String.self, forKey: .sdPath); md5 = try c.decode(String.self, forKey: .md5)
+        thumbnail = try c.decodeIfPresent(String.self, forKey: .thumbnail)
+        filaments = try c.decodeIfPresent([FilamentUse].self, forKey: .filaments) ?? []
+        plate = try c.decodeIfPresent(Int.self, forKey: .plate); state = try c.decodeIfPresent(State.self, forKey: .state)
+        started = try c.decodeIfPresent(Date.self, forKey: .started); ended = try c.decodeIfPresent(Date.self, forKey: .ended)
+        progress = try c.decodeIfPresent(Int.self, forKey: .progress) ?? 0
+        reason = try c.decodeIfPresent(String.self, forKey: .reason); sequenceID = try c.decodeIfPresent(String.self, forKey: .sequenceID)
+        spoolIDs = try c.decodeIfPresent([UUID?].self, forKey: .spoolIDs) ?? []
+        deductedGrams = try c.decodeIfPresent([Double].self, forKey: .deductedGrams) ?? []
+        usageOverride = try c.decodeIfPresent([Double].self, forKey: .usageOverride)
+        preset = try c.decodeIfPresent(PrintPreset.self, forKey: .preset); mapping = try c.decodeIfPresent([Int].self, forKey: .mapping)
+    }
 
     public init(date: Date = Date(), title: String, source: String, sdPath: String, md5: String,
                 thumbnail: String? = nil, filaments: [FilamentUse] = [], plate: Int? = nil) {
         self.date = date; self.title = title; self.source = source; self.sdPath = sdPath
         self.md5 = md5; self.thumbnail = thumbnail; self.filaments = filaments; self.plate = plate
+    }
+
+    public var stateLabel: String {
+        switch state {
+        case .submitted: return "Request sent"
+        case .accepted: return "Accepted; waiting for printer"
+        case .preparing: return "Preparing"
+        case .running: return "Printing"
+        case .paused: return "Paused"
+        case .finished: return "Finished"
+        case .failed: return "Failed"
+        case .stopped: return "Stopped"
+        case .rejected: return "Rejected"
+        case .unconfirmed: return "Not confirmed"
+        case nil: return "Earlier print"
+        }
+    }
+
+    public var canRetry: Bool { state == .failed || state == .stopped || state == .rejected || state == .unconfirmed || state == nil }
+    public var terminal: Bool { [.finished, .failed, .stopped, .rejected].contains(state) }
+    public var usage: [Double] {
+        usageOverride ?? filaments.map { $0.usedG * Double(progress) / 100 }
+    }
+
+    public mutating func apply(_ status: PrinterStatus, now: Date = Date()) {
+        guard !terminal else { return }
+        if status.command == "project_file", let sequenceID, status.sequenceID == sequenceID, let result = status.commandResult {
+            if ["SUCCESS", "OK", "0"].contains(result.uppercased()) {
+                if state == .submitted { state = .accepted }
+            } else if ["FAIL", "FAILED", "ERROR"].contains(result.uppercased()) {
+                state = .rejected; reason = status.commandReason; ended = now
+            }
+        }
+        if status.jobName != title && !(status.jobName.isEmpty && started != nil) { return }
+        switch status.gcodeState {
+        case "PREPARE", "RUNNING", "PAUSE":
+            if started == nil { started = now }
+            if status.percent >= progress { progress = min(100, max(0, status.percent)) }
+            state = status.gcodeState == "PREPARE" ? .preparing : (status.gcodeState == "PAUSE" ? .paused : .running)
+        case "FINISH" where started != nil:
+            state = .finished; progress = 100; ended = now
+        case "FAILED" where started != nil:
+            state = .failed; ended = now
+            if reason == nil {
+                reason = status.stageName ?? status.printError.flatMap { $0 == 0 ? nil : String(format: "Printer error: 0x%08X", $0) }
+            }
+        case "IDLE" where started != nil:
+            state = .stopped; ended = now
+        default: break
+        }
+    }
+
+    public mutating func timeout(now: Date = Date()) {
+        if state == .submitted || state == .accepted, now.timeIntervalSince(date) >= 30 {
+            state = .unconfirmed
+        }
+    }
+
+    public mutating func retry() {
+        id = UUID(); date = Date(); state = nil; started = nil; ended = nil; progress = 0
+        reason = nil; sequenceID = nil; deductedGrams = []; usageOverride = nil
+    }
+}
+
+public struct PrintPreset: Codable, Equatable, Hashable, Identifiable, Sendable {
+    public var id = UUID()
+    public var name: String
+    public var material: String
+    public var filament: String
+    public var layerHeight: Double
+    public var infill: Double
+    public var supportsOn: Bool
+    public var supports: Bool
+    public var bedType: String
+    public var options: PrinterCommand.PrintOptions
+
+    public init(name: String, material: String, filament: String, layerHeight: Double = 0, infill: Double = 0,
+                supportsOn: Bool = false, supports: Bool = false, bedType: String = "Textured PEI Plate",
+                options: PrinterCommand.PrintOptions = .init()) {
+        self.name = name; self.material = material; self.filament = filament
+        self.layerHeight = layerHeight; self.infill = infill; self.supportsOn = supportsOn
+        self.supports = supports; self.bedType = bedType; self.options = options
     }
 }
 
@@ -34,10 +150,15 @@ public struct Library: Codable, Equatable, Sendable {
     }
 
     public mutating func record(_ r: PrintRecord) {
-        history.removeAll { $0.sdPath == r.sdPath && $0.md5 == r.md5 && ($0.plate ?? 1) == (r.plate ?? 1) }   // reprints bubble to the top
-        history.insert(r, at: 0)
+        if let i = history.firstIndex(where: { $0.id == r.id }) { history[i] = r }
+        else {
+            if r.state == nil { history.removeAll { $0.state == nil && $0.sdPath == r.sdPath && $0.md5 == r.md5 && ($0.plate ?? 1) == (r.plate ?? 1) } }
+            history.insert(r, at: 0)
+        }
         if history.count > Self.historyLimit { history.removeLast(history.count - Self.historyLimit) }
     }
+
+    public mutating func update(_ r: PrintRecord) { record(r) }
 }
 
 public struct Spool: Codable, Identifiable, Hashable, Sendable {
@@ -77,6 +198,20 @@ public struct Inventory: Codable, Equatable, Sendable {
         for (use, slot) in zip(usage, mapping) {
             guard let i = spools.firstIndex(where: { $0.slot == slot }) else { continue }
             spools[i].remainingGrams = max(0, spools[i].remainingGrams - use.usedG)
+        }
+    }
+
+    public mutating func settle(_ record: inout PrintRecord) {
+        let target = record.usage
+        for i in record.filaments.indices {
+            let old = record.deductedGrams.indices.contains(i) ? record.deductedGrams[i] : 0
+            let value = max(0, target[i])
+            if record.spoolIDs.indices.contains(i), let id = record.spoolIDs[i],
+               let spool = spools.firstIndex(where: { $0.id == id }) {
+                spools[spool].remainingGrams = max(0, min(spools[spool].totalGrams, spools[spool].remainingGrams - (value - old)))
+            }
+            if record.deductedGrams.count <= i { record.deductedGrams.append(contentsOf: repeatElement(0, count: i + 1 - record.deductedGrams.count)) }
+            record.deductedGrams[i] = value
         }
     }
 

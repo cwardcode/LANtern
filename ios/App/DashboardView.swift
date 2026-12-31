@@ -7,6 +7,8 @@ struct DashboardView: View {
     @State private var tempEdit: TempTarget?
     @State private var showTools = false
     @State private var skipping = false
+    @State private var retry: PrintRecord?
+    @State private var usage: PrintRecord?
 
     enum TempTarget: String, Identifiable {
         case nozzle, bed
@@ -21,6 +23,15 @@ struct DashboardView: View {
                 VStack(spacing: 16) {
                     if !store.connected { connectionBanner }
                     jobCard
+                    if let hint = store.status.recoveryHint, store.status.isPaused || store.status.gcodeState == "FAILED" {
+                        Card(title: "What to check", icon: "exclamationmark.triangle") {
+                            Text(hint).font(.subheadline)
+                            if let record = store.library.history.first(where: { ($0.title == s.jobName || s.jobName.isEmpty) && $0.state == .failed }) {
+                                Button("Review filament usage") { usage = record }.buttonStyle(.bordered)
+                                Button("Retry with saved settings") { retry = record }.buttonStyle(.borderedProminent)
+                            }
+                        }
+                    }
                     CameraCard()
                     temperatureCard
                     controlsCard
@@ -39,6 +50,8 @@ struct DashboardView: View {
             }
             .sheet(isPresented: $showTools) { ToolsView() }
             .sheet(isPresented: $skipping) { SkipObjectsSheet() }
+            .sheet(item: $retry) { ReprintSheet(record: $0) }
+            .sheet(item: $usage) { UsageSheet(record: $0) }
             .task { if !store.connected { store.connect() } }
             .confirmationDialog("Stop this print?", isPresented: $confirmStop, titleVisibility: .visible) {
                 Button("Stop print", role: .destructive) { store.send(PrinterCommand.stop()) }
@@ -213,18 +226,28 @@ private struct HMSRow: View {
     @EnvironmentObject var store: AppStore
     let entry: HMSEntry
     @State private var info: ProxyClient.HMSInfo?
+    @State private var lookupFailed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(info?.message ?? "Looking up…").font(.subheadline)
+            Text(info?.message ?? (lookupFailed ? "No description available. Open the Bambu guide for this code." : "Looking up…")).font(.subheadline)
             if let info, let url = URL(string: info.wiki) {
                 Link(info.ecode, destination: url).font(.caption.monospaced())
             } else {
-                Text(String(format: "HMS %08X_%08X", entry.attr, entry.code)).font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
+                let e = String(format: "%08X%08X", entry.attr, entry.code)
+                let parts = stride(from: 0, to: e.count, by: 4).map { i in
+                    let start = e.index(e.startIndex, offsetBy: i); return String(e[start..<e.index(start, offsetBy: 4)])
+                }.joined(separator: "_")
+                if let url = URL(string: "https://wiki.bambulab.com/en/x1/troubleshooting/hmscode/\(parts)") {
+                    Link(String(format: "HMS %08X_%08X", entry.attr, entry.code), destination: url).font(.caption.monospaced())
+                }
             }
         }
-        .task { info = try? await store.proxy?.hms(attr: entry.attr, code: entry.code) }
+        .task {
+            do { info = try await store.proxy?.hms(attr: entry.attr, code: entry.code); lookupFailed = info == nil }
+            catch where error.isCancellation {}
+            catch { lookupFailed = true }
+        }
     }
 }
 

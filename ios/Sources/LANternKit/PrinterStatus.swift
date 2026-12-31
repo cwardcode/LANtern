@@ -44,6 +44,11 @@ public struct PrinterStatus: Equatable, Sendable {
     public var ams: [AMSUnit] = []
     public var externalSpool: AMSTray?
     public var skippedObjects: [Int] = []
+    public var command: String?
+    public var sequenceID: String?
+    public var commandResult: String?
+    public var commandReason: String?
+    public var printError: Int?
     public var activeTray = 255        // 254 external, 255 none
     public var hms: [HMSEntry] = []
     public var stage = -1
@@ -94,10 +99,28 @@ public struct PrinterStatus: Equatable, Sendable {
 
     public var isPrinting: Bool { ["RUNNING", "PREPARE"].contains(gcodeState) }
     public var isPaused: Bool { gcodeState == "PAUSE" }
+    public var recoveryHint: String? {
+        switch stage {
+        case 6: return "Filament ran out. Check the spool and AMS path before resuming."
+        case 17: return "The front cover opened. Close it and check the printer before resuming."
+        case 20, 21, 28: return "A temperature fault paused the print. Check the exact alert and printer screen before resuming."
+        case 23: return "A step was lost. Check for an obstruction and whether the print is still attached before resuming."
+        case 26: return "The AMS connection was lost. Check the filament path and AMS connection."
+        case 27: return "The heatbreak fan is slow. Inspect the fan and follow the printer's alert before resuming."
+        case 34: return "The first-layer inspection failed. Check adhesion and the exact alert before deciding whether to retry."
+        case 35: return "The nozzle may be clogged. Follow the printer's alert; let it cool before inspecting it."
+        default: return gcodeState == "FAILED" ? "Check the printer screen and any HMS alert before retrying." : nil
+        }
+    }
 
     /// Bambu reports are incremental: only changed keys are present, so merge field by field.
     public mutating func apply(report: [String: Any]) {
         guard let p = report["print"] as? [String: Any] else { return }
+        command = p["command"] as? String
+        if let v = p["sequence_id"] { sequenceID = "\(v)" } else { sequenceID = nil }
+        if let v = p["result"] { commandResult = "\(v)" } else { commandResult = nil }
+        commandReason = p["reason"] as? String ?? p["msg"] as? String
+        if let v = Self.int(p["print_error"]) { printError = v }
         if let v = p["gcode_state"] as? String { gcodeState = v }
         if let v = Self.int(p["mc_percent"]) { percent = v }
         if let v = Self.int(p["mc_remaining_time"]) { remainingMinutes = v }

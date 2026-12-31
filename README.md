@@ -20,13 +20,13 @@ iPhone app ──MQTT/TLS :8883──▶ printer          status, controls, AMS,
 | Controls | Pause/resume/stop (with confirm), speed profile, light, fans, temperature targets, home |
 | AMS | Standard AMS spool view with remaining %, humidity and temperature, load/unload, edit material and colour, external spool; AMS-HT control and mapping are not supported |
 | Camera | Live view (inline + full screen) |
-| Files | History with thumbnails and one-tap **reprint**; browse the SD card (reprint any `.3mf`, play timelapse videos); **import** STL/3MF/STEP/ZIP files, from Files or the in-app model browser |
+| Files | History with thumbnails, print outcomes and one-tap **reprint**; browse the SD card (reprint any `.3mf`, play timelapse videos); **import** STL/3MF/STEP/ZIP files, from Files or the in-app model browser; compare two sliced G-code files |
 | Models | Browse popular/newest and search all enabled sites at once, infinite scroll, NSFW toggle, **favourites** |
-| Printing | Pick file and material → optional layer height / infill / supports → slice on the proxy (results are **cached**) → per-filament AMS mapping (auto-suggested) → print options (bed leveling, flow, vibration, first-layer inspection, timelapse) → upload → start |
+| Printing | Pick file, material and filament profile → reuse a saved preset or choose layer height / infill / supports → optionally paint up to four colours on STL or unsliced 3MF → slice on the proxy (results are **cached**) → per-filament AMS mapping (auto-suggested) → print options (bed leveling, flow, vibration, first-layer inspection, timelapse) → upload → start |
 | Preview and plates | Plate render, time, weight and slicer warnings before printing; plate picker for multi-plate projects; auto-arrange for projects laid out for another printer |
 | Skip objects | Stop printing one object on a multi-object plate (prints started from LANtern) |
 | Tools | Jog X/Y/Z, home, extrude/retract, calibration, G-code console (wrench icon on the Printer tab) |
-| Inventory | Track spools by weight, assign them to AMS slots; prints deduct estimated usage; warnings for shortfalls and low spools |
+| Inventory | Track spools by weight, assign them to AMS slots; confirmed print progress deducts estimated usage; correct failed/stopped usage manually; warnings for shortfalls and low spools |
 | Alerts | Local notifications (finished/failed/paused, low AMS filament); plain-English **HMS** explanations; Live Activity + home-screen widget |
 | Push relay | The proxy can watch the printer 24/7 and push to your phone via ntfy (with a camera snapshot), keep the Live Activity current via APNs, fire a Home Assistant webhook, and publish HA sensors over MQTT |
 
@@ -243,8 +243,25 @@ out for a printer other than an X1. After slicing, check the preview, estimated 
 To drop a failing object mid-print, use **Printer → Skip objects**. It can't be undone, and only works for prints
 started from LANtern with more than one object.
 The app reports **Print request sent**, not confirmation: check the printer's screen or status
-to verify it actually started. History and estimated inventory deductions occur when the request
-is sent, even if the printer subsequently rejects it.
+to verify it actually started. History records the submission and then tracks accepted, preparing,
+running, paused, finished, failed, stopped, rejected or unconfirmed outcomes. Inventory is only
+deducted after the printer reports that the matching print started; progress-based usage is an
+estimate. For a failed or stopped print, swipe its History row → **Usage** to correct grams or choose
+**No filament was used**. The retry action keeps the saved settings.
+
+**Presets and colours:** In Files → Import, choose a material and the actual filament profile (the
+picker lists X1C profiles from the proxy), set your slicing/print options, then **Save as preset**.
+Apply saved presets from the same screen. For STL or unsliced 3MF, **Paint colours** opens a brush:
+choose a colour (1 is the base), drag to paint, and switch Top/Front/Right/Back/Left/Bottom to reach
+other faces. The preview is a projection of the actual facets; slicing uses the painted 3MF. The
+four palette colours default to white, red, blue and yellow and can be changed; map their filaments
+to your AMS slots before starting. Pre-sliced `.gcode.3mf` files cannot be painted here; select
+their original unsliced file.
+
+**Compare G-code:** Files → Compare accepts two sliced `.gcode.3mf` files. Pick a working export
+from your PC on the left and a LANtern result on the right (or tap **Use latest LANtern slice**).
+It compares reported filament, temperature, retraction, wipe and Z-hop settings plus start/end
+G-code differences. Missing settings are shown as “Not listed”; this is not a print simulation.
 
 **Why the website?** Sites require the download to come from you (December 2026: Printables asks for a human
 check, MyMiniFactory for a signed-in account, Thingiverse blocks servers, Cults3D has no download API), so
@@ -283,10 +300,10 @@ The SwiftUI app target only builds on macOS/Xcode. Layout: `proxy/app` (FastAPI,
 - The UI disables control/mapping for nonstandard AMS units such as AMS-HT until their commands are verified. Calibration and AMS settings remain community-derived and unverified on this firmware; use caution.
 - Not implemented from Bambu Handy: AMS drying, flow (K) profiles, firmware updates, and anything that needs Bambu's cloud (such as your MakerWorld account). Remote access needs your own VPN.
 - MakerWorld search uses the website's unofficial search service and may break. Thangs answers servers with a Cloudflare bot challenge, so it is browser-only, as are Nexprint, MakerOnline and Creality Cloud.
-- Slicing uses one material for the whole model; true multi-colour from a single-colour model isn't supported (multi-colour 3MFs and pre-sliced files work, and you can map each filament to a slot).
-- Push while the app is closed requires the proxy monitor and ntfy; Live Activity push additionally needs your APNs key and has not been verified against Apple's servers.
+- Painting supports STL and unsliced 3MF meshes, up to four colours of the same material. It is not a full 3D editor; multi-material 3MFs and pre-sliced files are still supported by the existing filament mapping.
+- Push while the app is closed requires the proxy monitor and ntfy; Live Activity push additionally needs your APNs key. Apple accepted a test push (HTTP 200); display on the phone was not confirmed.
 - Skipping objects is built on the community-documented `skip_objects` command; object listing is verified, the command itself has **not** been tried on the printer.
-- Inventory deduction uses the slicer's estimate when a request is sent and does not detect rejected or failed prints.
+- Inventory deduction is a slicer-based estimate scaled by confirmed progress; it cannot measure actual extrusion. Correct failed/stopped usage in History.
 
 ### Hardware acceptance checklist
 With the printer supervised, bed clear, and no active job: enable LAN-only mode and Developer Mode;

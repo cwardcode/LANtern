@@ -36,7 +36,7 @@ class Job:
 JOBS: dict[str, Job] = {}
 
 
-SLICE_VERSION = 3  # bump when slicing changes, so older cached results are not reused
+SLICE_VERSION = 4  # bump when slicing changes, so older cached results are not reused
 
 MODEL_SUFFIXES = (".stl", ".3mf", ".step", ".stp")
 
@@ -79,18 +79,18 @@ def _is_sliced(path: Path) -> bool:
 
 
 def cache_key(src: Path, machine: str, process: str, filaments: list[str], overrides: dict,
-              plate: int = 1, arrange: bool = False) -> str:
+              plate: int = 1, arrange: bool = False, colors: list[str] | None = None) -> str:
     h = hashlib.sha256()
     with src.open("rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
-    h.update(json.dumps([SLICE_VERSION, machine, process, filaments, overrides, plate, arrange], sort_keys=True).encode())
+    h.update(json.dumps([SLICE_VERSION, machine, process, filaments, overrides, plate, arrange, colors], sort_keys=True).encode())
     return h.hexdigest()
 
 
 async def run(job: Job, provider: str | None, model_id: str, file_id: str, file_name: str,
               machine: str, process: str, filaments: list[str], overrides: dict | None = None,
-              src: Path | None = None, plate: int = 1, arrange: bool = False):
+              src: Path | None = None, plate: int = 1, arrange: bool = False, colors: list[str] | None = None):
     """Fetch the model (unless `src` is already on disk), slice it, and record the result."""
     overrides = overrides or {}
     try:
@@ -115,15 +115,18 @@ async def run(job: Job, provider: str | None, model_id: str, file_id: str, file_
             job.result = job.dir / "result.gcode.3mf"
             shutil.copy(src, job.result)
         else:
-            cached = config.DATA_DIR / "cache" / f"{cache_key(src, machine, process, filaments, overrides, plate, arrange)}.gcode.3mf"
+            cached = config.DATA_DIR / "cache" / f"{cache_key(src, machine, process, filaments, overrides, plate, arrange, colors)}.gcode.3mf"
             job.result = job.dir / "result.gcode.3mf"
             if cached.exists():
                 shutil.copy(cached, job.result)
                 job.cached = True
             else:
                 job.state = "slicing"
-                job.result = await slicer.slice_model(src, job.dir, machine, process, filaments, overrides,
-                                                      plate, arrange)
+                if colors:
+                    job.result = await slicer.slice_model(src, job.dir, machine, process, filaments, overrides,
+                                                          plate, arrange, colors)
+                else:
+                    job.result = await slicer.slice_model(src, job.dir, machine, process, filaments, overrides, plate, arrange)
                 cached.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy(job.result, cached)
         sliced = threemf.gcode_plates(job.result)

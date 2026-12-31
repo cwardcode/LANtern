@@ -72,4 +72,52 @@ final class LibraryTests: XCTestCase {
         let u = c.thumbnailURL(printerIP: "1.2.3.4", accessCode: "c", path: "/cache/a.gcode.3mf")!.absoluteString
         XCTAssertTrue(u.contains("api/printer/thumbnail") && u.contains("path=/cache/a.gcode.3mf") && u.contains("token=t"))
     }
+
+    func testLifecycleOnlyTracksConfirmedMatchingPrint() {
+        var record = PrintRecord(title: "Cube", source: "import", sdPath: "a", md5: "m")
+        record.state = .submitted; record.sequenceID = "123"
+        var status = PrinterStatus()
+        status.apply(report: ["print": ["command": "project_file", "sequence_id": "123", "result": "SUCCESS", "subtask_name": "Other"]])
+        record.apply(status)
+        XCTAssertEqual(record.state, .accepted)
+        status.apply(report: ["print": ["gcode_state": "RUNNING", "mc_percent": 50, "subtask_name": "Other"]])
+        record.apply(status); XCTAssertNil(record.started)
+        status.apply(report: ["print": ["gcode_state": "RUNNING", "mc_percent": 25, "subtask_name": "Cube"]])
+        record.apply(status); XCTAssertEqual(record.state, .running); XCTAssertNotNil(record.started)
+        status.apply(report: ["print": ["gcode_state": "PAUSE", "mc_percent": 20]])
+        record.apply(status); XCTAssertEqual(record.progress, 25); XCTAssertEqual(record.state, .paused)
+        status.apply(report: ["print": ["gcode_state": "FINISH"]])
+        record.apply(status); XCTAssertEqual(record.state, .finished); XCTAssertEqual(record.progress, 100)
+        XCTAssertNotNil(record.ended)
+    }
+
+    func testRejectedTimeoutRetryAndInventoryCorrection() throws {
+        var record = PrintRecord(title: "Cube", source: "import", sdPath: "a", md5: "m", filaments: [use(100)])
+        record.state = .submitted; record.sequenceID = "123"
+        var status = PrinterStatus()
+        status.apply(report: ["print": ["command": "project_file", "sequence_id": "123", "result": "FAIL", "reason": "bad file"]])
+        record.apply(status); XCTAssertEqual(record.state, .rejected); XCTAssertEqual(record.reason, "bad file")
+        record.retry(); XCTAssertNil(record.state); XCTAssertNil(record.sequenceID)
+        record.state = .submitted; record.date = Date().addingTimeInterval(-60); record.timeout()
+        XCTAssertEqual(record.state, .unconfirmed)
+        record.retry(); record.state = .running; record.started = Date(); record.progress = 50
+        var inv = Inventory()
+        let spool = Spool(name: "PLA", material: "PLA", colorHex: "FFFFFF", slot: 0)
+        inv.spools = [spool]; record.spoolIDs = [spool.id]
+        inv.settle(&record); XCTAssertEqual(inv.spools[0].remainingGrams, 950)
+        inv.assign(spool.id, toSlot: 3)
+        record.usageOverride = [10]; inv.settle(&record); XCTAssertEqual(inv.spools[0].remainingGrams, 990)
+        record.usageOverride = [0]; inv.settle(&record); XCTAssertEqual(inv.spools[0].remainingGrams, 1000)
+        let encoded = try JSONEncoder().encode(record)
+        let decoded = try JSONDecoder().decode(PrintRecord.self, from: encoded)
+        XCTAssertEqual(decoded, record)
+    }
+
+    func testPresetRoundTrip() throws {
+        var preset = PrintPreset(name: "Fine PLA", material: "PLA", filament: "Bambu PLA Matte @BBL X1C",
+                                 layerHeight: 0.12, infill: 20, supportsOn: true, supports: false)
+        preset.options.timelapse = true
+        let decoded = try JSONDecoder().decode(PrintPreset.self, from: JSONEncoder().encode(preset))
+        XCTAssertEqual(preset, decoded)
+    }
 }
