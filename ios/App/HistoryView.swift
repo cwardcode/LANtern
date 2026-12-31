@@ -25,7 +25,9 @@ struct HistoryView: View {
                                     .font(.caption).foregroundStyle(r.state == .failed || r.state == .rejected ? .red : .secondary)
                             }
                             if let reason = r.reason { Text(reason).font(.caption).foregroundStyle(.red).lineLimit(2) }
+                            if let note = r.recoveryNote { Text(note).font(.caption).foregroundStyle(.orange).lineLimit(2) }
                             if !r.notes.isEmpty { Text(r.notes).font(.caption).lineLimit(2) }
+                            if let quality = r.quality { Text(quality.rawValue).font(.caption).foregroundStyle(.secondary) }
                             if let cost = r.cost { Text("Estimated cost: \(cost, format: .currency(code: Locale.current.currency?.identifier ?? "USD"))").font(.caption).foregroundStyle(.secondary) }
                         }
                         Spacer()
@@ -34,7 +36,7 @@ struct HistoryView: View {
                 }
                 .buttonStyle(.plain)
                 .swipeActions {
-                    if r.state == .failed || r.state == .stopped {
+                    if r.state == .failed || r.state == .stopped || r.state == .unconfirmed {
                         Button("Usage") { usageRecord = r }.tint(.orange)
                     }
                     if let preset = r.preset {
@@ -107,7 +109,9 @@ struct ReprintSheet: View {
                     if !usage.isEmpty {
                         Card(title: "Assign filaments", icon: "square.stack.3d.up.fill") {
                             MappingEditor(usage: usage, mapping: $mapping, trays: trays)
-                            PreflightView(usage: usage, mapping: mapping, printer: store.activePrinter?.display ?? "Printer")
+                            PreflightView(usage: usage, mapping: mapping, printer: store.activePrinter?.display ?? "Printer",
+                                          plate: plate ?? 1, selectedPlate: record.preset?.bedType ?? "", slicedPlate: info?.bedType,
+                                          nozzle: info?.nozzleDiameter, outside: info?.outside == true)
                             ForEach(store.scopedInventory.shortfalls(usage: usage, mapping: mapping)) { sp in
                                 Label("\(sp.name) may run out", systemImage: "exclamationmark.triangle.fill")
                                     .font(.footnote).foregroundStyle(.orange)
@@ -129,7 +133,7 @@ struct ReprintSheet: View {
                                 Label("Reprint", systemImage: "play.fill").frame(maxWidth: .infinity).padding(.vertical, 6)
                             }
                             .buttonStyle(.borderedProminent).tint(.accentGreen)
-                            .disabled(store.status.isPrinting || store.status.isPaused || MappingSafety.blocking(MappingSafety.issues(usage, mapping: mapping, status: store.status)))
+                            .disabled(!preflightOK)
                         }
                     }
                     if record.preset != nil {
@@ -151,6 +155,13 @@ struct ReprintSheet: View {
                 await load()
             }
         }
+    }
+
+    var preflightOK: Bool {
+        !PreflightCheck.checks(status: store.status, connected: store.connected, fresh: store.selectedPrinter.flatMap { store.snapshots[$0]?.fresh } == true,
+                               plate: plate ?? 1, selectedPlate: record.preset?.bedType ?? "", slicedPlate: info?.bedType, nozzle: info?.nozzleDiameter, outside: info?.outside == true,
+                               usage: usage, mapping: mapping, inventory: store.scopedInventory).contains(where: \.blocking) &&
+        !MappingSafety.blocking(MappingSafety.issues(usage, mapping: mapping, status: store.status))
     }
 
     func load() async {
@@ -280,7 +291,9 @@ struct ImportView: View {
                             }
                         }
                     }
-                    if let file, let success = store.lastSuccessful(model?.title ?? file.deletingPathExtension().lastPathComponent) {
+                    if let file, let success = model.flatMap({ store.lastSuccessful(model: $0) }) ??
+                        queued.flatMap({ store.lastSuccessful(modelID: "local:\($0.file)", title: $0.title) }) ??
+                        store.lastSuccessful(file.deletingPathExtension().lastPathComponent) {
                         Button("Use last successful settings") {
                             if let preset = success.preset { apply(preset) }
                         }.buttonStyle(.bordered)
@@ -343,13 +356,14 @@ struct ImportView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     NavigationLink("Inspect layer toolpaths") { ToolpathView(job: job) }.buttonStyle(.bordered)
-                    if let seconds = job.prediction {
+                    if job.prediction != nil {
                         Text("Estimated cost: \(store.estimateCost(job, mapping: mapping), format: .currency(code: Locale.current.currency?.identifier ?? "USD"))")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     Card(title: "Assign filaments", icon: "square.stack.3d.up.fill") {
                         MappingEditor(usage: job.filamentInfo, mapping: $mapping, trays: trays)
-                        PreflightView(usage: job.filamentInfo, mapping: mapping, printer: store.activePrinter?.display ?? "Printer")
+                        PreflightView(usage: job.filamentInfo, mapping: mapping, printer: store.activePrinter?.display ?? "Printer",
+                                      plate: plate, selectedPlate: bedType, slicedPlate: job.bedType, nozzle: job.nozzleDiameter, outside: job.outside == true)
                         ForEach(store.scopedInventory.shortfalls(usage: job.filamentInfo, mapping: mapping)) { sp in
                             Label("\(sp.name) may run out (\(Int(sp.remainingGrams)) g left)", systemImage: "exclamationmark.triangle.fill")
                                 .font(.footnote).foregroundStyle(.orange)
@@ -362,8 +376,8 @@ struct ImportView: View {
                         Button { Task { await start(job) } } label: {
                             Label("Start print", systemImage: "play.fill").frame(maxWidth: .infinity).padding(.vertical, 6)
                         }
-                        .buttonStyle(.borderedProminent).tint(.accentGreen).disabled(hasDuplicateSlots)
-                            .disabled(store.status.isPrinting || store.status.isPaused || MappingSafety.blocking(MappingSafety.issues(job.filamentInfo, mapping: mapping, status: store.status)))
+                        .buttonStyle(.borderedProminent).tint(.accentGreen)
+                            .disabled(!preflightOK(job))
                     }
                 }
             }
@@ -416,6 +430,13 @@ struct ImportView: View {
     var hasDuplicateSlots: Bool {
         let real = mapping.filter { $0 != PrinterCommand.externalSpool }
         return Set(real).count != real.count
+    }
+
+    func preflightOK(_ job: SliceJob) -> Bool {
+        !PreflightCheck.checks(status: store.status, connected: store.connected, fresh: store.selectedPrinter.flatMap { store.snapshots[$0]?.fresh } == true,
+                               plate: plate, selectedPlate: bedType, slicedPlate: job.bedType, nozzle: job.nozzleDiameter, outside: job.outside == true,
+                               usage: job.filamentInfo, mapping: mapping, inventory: store.scopedInventory).contains(where: \.blocking) &&
+        !MappingSafety.blocking(MappingSafety.issues(job.filamentInfo, mapping: mapping, status: store.status))
     }
 
     func spoolLabel(_ spool: Spool) -> String {
@@ -519,7 +540,7 @@ struct ImportView: View {
     func start(_ job: SliceJob) async {
         guard let proxy = store.proxy, let printer = store.selectedPrinter else { return }
         if let queued, queued.printerID != printer { status = "This queued job belongs to another printer."; return }
-        if store.status.isPrinting || store.status.isPaused { status = "This printer is already printing or paused."; return }
+        if !preflightOK(job) { status = "Resolve the preflight blockers before starting."; return }
         if !store.connected || !store.hasPrinterStatus { status = "Wait for a fresh printer status before starting."; return }
         let ip = store.printerIP, code = store.accessCode
         busy = true
@@ -531,6 +552,7 @@ struct ImportView: View {
             var record = PrintRecord(title: job.title, source: model?.provider ?? "import", sdPath: up.remoteName,
                                      md5: up.md5, thumbnail: model?.thumbnail, filaments: job.filamentInfo, plate: job.plate)
             record.preset = preset
+            record.modelID = model?.marketplaceIdentity ?? queued.map { "local:\($0.file)" }
             guard store.launch(record, mapping: mapping, options: options) else {
                 status = store.lastError ?? "Unable to send the print request"
                 return

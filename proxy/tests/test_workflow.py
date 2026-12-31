@@ -69,10 +69,36 @@ def test_compare_sliced_settings_and_gcode(tmp_path, monkeypatch):
     values = {v["key"]: v for v in out["values"]}
     assert values["retraction_length"]["left"] == "0.8" and values["retraction_length"]["right"] == "1.2"
     assert "G1 E-2" in out["end_diff"] and "G1 E-4" in out["end_diff"]
+    assert any("Retraction length: 0.8" in item for item in out["diagnostics"])
+    assert threemf.machine_settings(a)["nozzle_diameter"] == ""
     client = TestClient(app)
     r = client.post("/api/models/compare", files={"left": ("a.3mf", a.read_bytes()), "right": ("b.3mf", b.read_bytes())},
                     params={"left_plate": 1, "right_plate": 2})
     assert r.status_code == 200 and r.json()["right_plate"] == 2
+
+
+def test_journal_capture_retention_and_telemetry(tmp_path, monkeypatch):
+    from app import journal, monitor
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "JOURNAL_CAPTURE", True)
+    monkeypatch.setattr(config, "printer_configs", lambda: [{"serial": "ABC", "ip": "127.0.0.1", "code": "x"}])
+    monkeypatch.setattr(monitor, "MONITORS", {})
+    monkeypatch.setattr(monitor, "snapshot", lambda ip, code: b"\xff\xd8frame")
+    watcher = monitor.Monitor("127.0.0.1", "ABC", "x", push=False)
+    watcher.start = lambda: None
+    monitor.MONITORS["ABC"] = watcher
+    watcher.handle({"print": {"gcode_state": "RUNNING", "subtask_name": "Cube", "mc_percent": 5, "layer_num": 1}})
+    import time
+    for _ in range(100):
+        if journal.latest("ABC", "Cube"): break
+        time.sleep(.01)
+    assert journal.latest("ABC", "Cube")
+    for n in range(12): journal.save("ABC", "Cube", n, "Finished", b"\xff\xd8frame")
+    assert len(list(journal.folder("ABC", "Cube").iterdir())) <= 10
+    client = TestClient(app)
+    assert client.get("/api/printer/telemetry", params={"serial": "ABC"}).json()["state"] == "RUNNING"
+    assert client.get("/api/printer/journal", params={"serial": "BAD", "job": "Cube"}).status_code == 404
+    assert client.get("/api/camera/snapshot", params={"ip": "127.0.0.1", "code": "x"}).content == b"\xff\xd8frame"
 
 
 def test_color_cache_changes_and_cli_flags(tmp_path, monkeypatch):

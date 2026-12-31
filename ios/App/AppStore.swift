@@ -46,12 +46,18 @@ final class AppStore: ObservableObject {
     @Published var costs = CostSettings()
     @Published var serviceChecks: [String: Date] = [:]
     @Published var serviceFailures: [String: String] = [:]
+    @Published var proxyTelemetry: [UUID: ProxyClient.PrinterTelemetry] = [:]
+    @Published var journalCaptures = UserDefaults.standard.bool(forKey: "journalCaptures") {
+        didSet { UserDefaults.standard.set(journalCaptures, forKey: "journalCaptures") }
+    }
 
     private var clients: [UUID: CocoaMQTT] = [:]
     private let liveActivity = LiveActivityManager()
     private var warnedLowSlots: [UUID: Set<Int>] = [:]
     private var warnedRunout = Set<UUID>()
     private var fleetFile: URL { Self.docs.appendingPathComponent("fleet.json") }
+    private var captureInProgress = Set<String>()
+    private var journalSync = Set<UUID>()
     private var queueFile: URL { Self.docs.appendingPathComponent("queue.json") }
     private var modelFile: URL { Self.docs.appendingPathComponent("models.json") }
     private var maintenanceFile: URL { Self.docs.appendingPathComponent("maintenance.json") }
@@ -118,6 +124,9 @@ final class AppStore: ObservableObject {
         maintenance = JSONFile<[Maintenance]>(maintenanceFile).load(default: [])
         costs = JSONFile<CostSettings>(costsFile).load(default: CostSettings())
         try? FileManager.default.createDirectory(at: localModelsDir, withIntermediateDirectories: true)
+        for i in library.history.indices where !library.history[i].terminal && library.history[i].started != nil {
+            library.history[i].recoveryNote = "App restarted; waiting for fresh printer status. The outcome is unknown until confirmed."
+        }
         if let id = selectedPrinter, let data = UserDefaults.standard.data(forKey: "lastSlice.\(id.uuidString)") ?? (id == printers.first?.id ? UserDefaults.standard.data(forKey: "lastSlice") : nil) {
             lastSlice = try? JSONDecoder().decode(SliceJob.self, from: data)
         }
@@ -158,6 +167,11 @@ final class AppStore: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(10))
                 self?.expireSubmissions()
+                if let self { await self.refreshProxyTelemetry() }
+                if self?.journalCaptures == true, let id = self?.selectedPrinter,
+                   let record = self?.history.first(where: { $0.printerID == id && $0.started != nil && Date().timeIntervalSince($0.date) < 7200 }) {
+                    self?.syncJournal(record.id, printer: id)
+                }
             }
         }
     }
@@ -252,7 +266,15 @@ final class AppStore: ObservableObject {
     }
 
     func lastSuccessful(_ title: String) -> PrintRecord? {
-        history.first { $0.title == title && $0.state == .finished && $0.preset != nil }
+        library.successful(model: nil, title: title, printer: selectedPrinter)
+    }
+
+    func lastSuccessful(model: ModelSummary) -> PrintRecord? {
+        library.successful(model: model.marketplaceIdentity, title: model.title, printer: selectedPrinter)
+    }
+
+    func lastSuccessful(modelID: String, title: String) -> PrintRecord? {
+        library.successful(model: modelID, title: title, printer: selectedPrinter)
     }
 
         func addQueue(_ item: QueueItem) { queue.append(item); saveQueue() }
@@ -369,6 +391,10 @@ final class AppStore: ObservableObject {
             Task { @MainActor in
                 guard let self, self.clients[id] === c else { return }
                 self.setSnapshot(id, connected: false)
+                for i in self.library.history.indices where self.library.history[i].printerID == id &&
+                    self.library.history[i].started != nil && !self.library.history[i].terminal {
+                    self.library.history[i].recoveryNote = "Connection lost; waiting for fresh printer status. The outcome is unknown."
+                }
             }
         }
         c.didReceiveMessage = { [weak self] _, msg, _ in
@@ -394,6 +420,9 @@ final class AppStore: ObservableObject {
                 self.setSnapshot(id, status: state)
                 self.checkService("MQTT · \(self.printers.first { $0.id == id }?.display ?? "Printer")", success: true)
                 self.syncHistory(printer: id, state: state)
+                if let p = obj["print"] as? [String: Any], p["gcode_state"] is String {
+                    self.reconcile(printer: id, state: state)
+                }
                 if let p = obj["print"] as? [String: Any], p["gcode_state"] is String {
                     if self.selectedPrinter == id { self.hasPrinterStatus = true }
                 }
@@ -421,7 +450,7 @@ final class AppStore: ObservableObject {
 
     private func setSnapshot(_ id: UUID, status: PrinterStatus? = nil, connected: Bool? = nil, error: String? = nil) {
         var snapshot = snapshots[id] ?? PrinterSnapshot()
-        if let status { snapshot.status = status; snapshot.received = Date() }
+        if let status { snapshot.status = status; if status.telemetry { snapshot.received = Date() } }
         if let connected { snapshot.connected = connected }
         if let error { snapshot.error = error } else if connected == true { snapshot.error = nil }
         snapshots[id] = snapshot
@@ -481,6 +510,7 @@ final class AppStore: ObservableObject {
         let active = ActivePrint(title: record.title, sdPath: record.sdPath, plate: plate)
         if let id = selectedPrinter { UserDefaults.standard.set(try? JSONEncoder().encode(active), forKey: "activePrint.\(id.uuidString)") }
         library.record(record)
+        if journalCaptures { captureTimeline(record.id, stage: "Start", printer: selectedPrinter) }
         for s in scopedInventory.lowSpools where s.slot != nil {
             notify("Spool running low", "\(s.name) has about \(Int(s.remainingGrams)) g left.")
         }
@@ -499,6 +529,7 @@ final class AppStore: ObservableObject {
         var record = library.history[i]
         let before = record.state
         record.apply(state)
+        if state.gcodeState == "RUNNING" || state.gcodeState == "PAUSE" || state.gcodeState == "PREPARE" { record.recoveryNote = nil }
         if record.started != nil { inventory.settle(&record) }
         if record.started != nil {
             let seconds = record.ended.map { Int($0.timeIntervalSince(record.started!)) } ?? 0
@@ -506,6 +537,100 @@ final class AppStore: ObservableObject {
                 costs.estimate(grams: 0, seconds: seconds)
         }
         if before != record.state || library.history[i] != record { library.update(record) }
+        if journalCaptures, state.jobName == record.title, state.layer == 1 && state.totalLayers > 1 && state.gcodeState == "RUNNING" {
+            captureTimeline(record.id, stage: "First layer", printer: printer)
+        }
+        if journalCaptures, before != record.state, record.state == .finished || record.state == .failed {
+            captureTimeline(record.id, stage: record.state == .finished ? "Finished" : "Failed", printer: printer)
+        }
+        if journalCaptures { syncJournal(record.id, printer: printer) }
+    }
+
+    private func syncJournal(_ id: UUID, printer: UUID?) {
+        guard let printer, let profile = printers.first(where: { $0.id == printer }), !profile.serial.isEmpty,
+              let proxy = proxy(for: profile), !journalSync.contains(id), let record = library.history.first(where: { $0.id == id }) else { return }
+        journalSync.insert(id)
+        Task { [weak self] in
+            defer { self?.journalSync.remove(id) }
+            do {
+                let captures = try await proxy.journal(serial: profile.serial, job: record.title)
+                for capture in captures where capture.date >= record.date.timeIntervalSince1970 - 5 {
+                    guard let current = self?.library.history.first(where: { $0.id == id }),
+                          !current.captures.contains(where: { $0.stage == capture.stage }) else { continue }
+                    let data = try await proxy.journalImage(serial: profile.serial, job: record.title, id: capture.id)
+                    guard let name = try self?.saveJournalPhoto(data), let i = self?.library.history.firstIndex(where: { $0.id == id }) else { continue }
+                    if self?.library.history[i].captures.contains(where: { $0.stage == capture.stage }) == false {
+                        var item = PrintRecord.Capture(stage: capture.stage, photo: name)
+                        item.date = Date(timeIntervalSince1970: capture.date)
+                        self?.library.history[i].captures.append(item)
+                    }
+                }
+            } catch {
+                if case ProxyClient.ProxyError.http(404, _) = error { return }
+                self?.checkService("Camera journal", success: false, message: error.localizedDescription)
+            }
+        }
+    }
+
+    private func reconcile(printer: UUID, state: PrinterStatus) {
+        for i in library.history.indices where library.history[i].printerID == printer && library.history[i].started != nil && !library.history[i].terminal {
+            var record = library.history[i]
+            if !state.jobName.isEmpty, state.jobName != record.title {
+                if state.isPrinting || state.isPaused {
+                    record.recoveryNote = "A different job is now running. This print's outcome could not be confirmed."
+                    record.state = .unconfirmed
+                    record.ended = Date()
+                }
+            } else if state.jobName == record.title {
+                if state.gcodeState == "FINISH" || state.gcodeState == "FAILED" { record.reconcile(state) }
+                if state.gcodeState == "IDLE", record.recoveryNote != nil {
+                    record.state = .unconfirmed; record.ended = Date()
+                }
+            }
+            if record != library.history[i] { library.update(record) }
+        }
+    }
+
+    func captureTimeline(_ id: UUID, stage: String, printer: UUID? = nil) {
+        guard let printer = printer ?? selectedPrinter, let profile = printers.first(where: { $0.id == printer }),
+              let proxy = proxy(for: profile) else { return }
+        let key = "\(id):\(stage)"
+        guard !captureInProgress.contains(key), let record = library.history.first(where: { $0.id == id }),
+              !record.captures.contains(where: { $0.stage == stage }) else { return }
+        let code = Keychain.get("accessCode.\(printer.uuidString)") ?? ""
+        guard !code.isEmpty else { return }
+        captureInProgress.insert(key)
+        Task { [weak self] in
+            defer { self?.captureInProgress.remove(key) }
+            do {
+                let data = try await proxy.capture(printerIP: profile.ip, accessCode: code)
+                guard let name = try self?.saveJournalPhoto(data), let i = self?.library.history.firstIndex(where: { $0.id == id }) else { return }
+                if self?.library.history[i].captures.contains(where: { $0.stage == stage }) == false {
+                    self?.library.history[i].captures.append(.init(stage: stage, photo: name))
+                }
+
+            } catch {
+                self?.checkService("Camera timeline", success: false, message: error.localizedDescription)
+            }
+        }
+    }
+
+    private func refreshProxyTelemetry() async {
+        for printer in printers where !printer.serial.isEmpty && snapshots[printer.id]?.connected != true {
+            guard let proxy = proxy(for: printer) else { continue }
+            do {
+                let reply = try await proxy.telemetry(serial: printer.serial)
+                guard reply.received.map({ Date().timeIntervalSince1970 - $0 < 120 }) == true else { continue }
+                proxyTelemetry[printer.id] = reply
+                if journalCaptures, let record = library.history.first(where: { $0.printerID == printer.id && $0.title == reply.job && !$0.terminal }) {
+                    syncJournal(record.id, printer: printer.id)
+                }
+                var status = PrinterStatus()
+                status.apply(report: ["print": ["gcode_state": reply.state, "subtask_name": reply.job, "mc_percent": reply.percent]])
+                reconcile(printer: printer.id, state: status)
+                checkService("Proxy monitor · \(printer.display)", success: true)
+            } catch { checkService("Proxy monitor · \(printer.display)", success: false, message: error.localizedDescription) }
+        }
     }
 
     private func expireSubmissions() {
@@ -516,11 +641,20 @@ final class AppStore: ObservableObject {
     }
 
     func setUsage(_ record: PrintRecord, grams: [Double]) {
-        guard record.state == .failed || record.state == .stopped, grams.count == record.filaments.count else { return }
+        guard record.state == .failed || record.state == .stopped || record.state == .unconfirmed, grams.count == record.filaments.count else { return }
         var record = record
         record.usageOverride = grams.map { max(0, $0) }
         inventory.settle(&record)
         library.update(record)
+    }
+
+    func mergeSpools(_ source: UUID, into target: UUID) {
+        inventory.merge(source, into: target)
+        for i in library.history.indices {
+            if library.history[i].spoolIDs.contains(source) {
+                library.history[i].spoolIDs = library.history[i].spoolIDs.map { $0 == source ? target : $0 }
+            }
+        }
     }
 
     private func notifyIfNeeded(from old: String, to new: String, printer: UUID? = nil, state: PrinterStatus? = nil) {

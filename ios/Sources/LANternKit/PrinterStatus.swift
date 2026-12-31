@@ -83,6 +83,10 @@ public struct PrinterStatus: Equatable, Sendable {
     public var dryingReasons: [Int: [Int]] = [:]
     public var upgradeStatus = ""
     public var upgradeProgress = 0
+    public var bedType = ""
+    public var telemetry = false
+
+    public static let telemetryKeys = ["gcode_state", "mc_percent", "mc_remaining_time", "subtask_name", "layer_num", "total_layer_num", "stg_cur"]
 
     public var autoRecovery: Bool? { flag(0x10) }
     public var amsRemainEstimate: Bool? { flag(0x80) }
@@ -135,6 +139,7 @@ public struct PrinterStatus: Equatable, Sendable {
     public mutating func apply(report: [String: Any]) {
         guard let p = report["print"] as? [String: Any] else { return }
         percentReported = Self.int(p["mc_percent"]) != nil
+        telemetry = Self.telemetryKeys.contains(where: { p[$0] != nil })
         command = p["command"] as? String
         if let v = p["sequence_id"] { sequenceID = "\(v)" } else { sequenceID = nil }
         if let v = p["result"] { commandResult = "\(v)" } else { commandResult = nil }
@@ -174,6 +179,8 @@ public struct PrinterStatus: Equatable, Sendable {
         if let v = Self.int(p["stg_cur"]) { stage = v }
         if let v = p["nozzle_diameter"] { nozzleDiameter = "\(v)" }
         if let v = p["nozzle_type"] as? String { nozzleType = v }
+        if let v = p["bed_type"] as? String { bedType = v }
+        if let v = p["buildplate_type"] as? String { bedType = v }
         if let v = p["sdcard"] as? Bool { sdCard = v }
         if let v = Self.int(p["home_flag"]) { homeFlag = v }
         if let v = (p["ipcam"] as? [String: Any])?["ipcam_record"] as? String { cameraRecording = v == "enable" }

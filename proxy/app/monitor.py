@@ -4,13 +4,15 @@ import logging
 import ssl
 import subprocess
 import threading
+import time
 
 import httpx
 import paho.mqtt.client as mqtt
 
-from . import apns, config, printer_ftp
+from . import apns, config, journal, printer_ftp
 
 log = logging.getLogger("lantern.monitor")
+MONITORS = {}
 
 
 def merge_report(state: dict, report: dict) -> dict:
@@ -19,7 +21,7 @@ def merge_report(state: dict, report: dict) -> dict:
     if not isinstance(p, dict):
         return state
     for k in ("gcode_state", "mc_percent", "mc_remaining_time", "nozzle_temper", "bed_temper",
-              "chamber_temper", "subtask_name", "layer_num", "total_layer_num"):
+              "chamber_temper", "subtask_name", "layer_num", "total_layer_num", "stg_cur"):
         if k in p:
             state[k] = p[k]
     try:  # newer firmware reports the chamber only here; high 16 bits hold the target
@@ -123,10 +125,14 @@ class Monitor:
         self.notifier = notifier or Notifier(lambda: snapshot(ip, code))
         self.pusher = apns.LiveActivityPusher(serial=serial, name=name)
         self.state: dict = {}
+        self.received = None
+        self.run = 0
+        self.captured = set()
         self.ha: mqtt.Client | None = None
         self.client: mqtt.Client | None = None
 
     def start(self) -> None:
+        MONITORS[self.serial] = self
         threading.Thread(target=self._run, daemon=True).start()
 
     def _run(self) -> None:
@@ -175,9 +181,33 @@ class Monitor:
     def handle(self, report: dict) -> None:
         old = dict(self.state)
         merge_report(self.state, report)
+        if config.JOURNAL_CAPTURE and self.state.get("subtask_name"):
+            old_state, new_state = old.get("gcode_state"), self.state.get("gcode_state")
+            job = self.state["subtask_name"]
+            if new_state in {"PREPARE", "RUNNING"} and (old_state not in {"PREPARE", "RUNNING", "PAUSE"} or not self.run):
+                self.run = int(time.time() * 1000); self.captured.clear()
+            if new_state in {"PREPARE", "RUNNING"} and not self.run: self.run = int(time.time() * 1000)
+            if self.run:
+                stages = []
+                if new_state in {"PREPARE", "RUNNING"} and old_state not in {"PREPARE", "RUNNING", "PAUSE"}: stages.append("Start")
+                if new_state == "RUNNING" and old.get("layer_num") != self.state.get("layer_num") and self.state.get("layer_num") == 1: stages.append("First layer")
+                if new_state in {"FINISH", "FAILED"} and old_state != new_state: stages.append("Finished" if new_state == "FINISH" else "Failed")
+                for stage in stages:
+                    if stage in self.captured: continue
+                    self.captured.add(stage)
+                    threading.Thread(target=self._capture, args=(job, self.run, stage), daemon=True).start()
+        if isinstance(report.get("print"), dict) and any(k in report["print"] for k in ("gcode_state", "mc_percent", "subtask_name", "stg_cur")):
+            self.received = time.time()
         events = detect_events(old, self.state)
         if events:  # a snapshot takes seconds, so don't hold up the MQTT thread
             threading.Thread(target=self._notify, args=(events,), daemon=True).start()
         if self.push: self.pusher.handle(self.state)
         if self.ha:
             self.ha.publish(f"lantern/{self.serial}/state", json.dumps(self.state))
+
+    def _capture(self, job: str, run: int, stage: str) -> None:
+        try:
+            data = snapshot(self.ip, self.code)
+            if data: journal.save(self.serial, job, run, stage, data)
+        except OSError:
+            log.warning("Camera journal capture failed for %s", self.serial)

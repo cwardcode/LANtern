@@ -105,7 +105,7 @@ def _slice_plate(z: zipfile.ZipFile, plate: int) -> ET.Element | None:
 
 def summary(path: Path, plate: int = 1) -> dict:
     """Estimated print time (seconds), filament weight and slicer warnings for a sliced plate."""
-    out = {"prediction": 0, "weight": 0.0, "warnings": []}
+    out = {"prediction": 0, "weight": 0.0, "warnings": [], "outside": False}
     try:
         with zipfile.ZipFile(path) as z:
             element = _slice_plate(z, plate)
@@ -120,11 +120,19 @@ def summary(path: Path, plate: int = 1) -> dict:
     except ValueError:
         pass
     if meta.get("outside") == "true":
+        out["outside"] = True
         out["warnings"].append("Part of the model is outside the printable area.")
     for warning in element.findall("warning"):
         message = warning.get("msg", "")
         out["warnings"].append(_WARNINGS.get(message) or message.replace("_", " ").capitalize())
     return out
+
+
+def machine_settings(path: Path, plate: int = 1) -> dict:
+    lines, _ = _gcode(path, plate)
+    settings = _settings(lines)
+    return {"nozzle_diameter": settings.get("nozzle_diameter", ""),
+            "bed_type": settings.get("curr_bed_type", settings.get("bed_type", ""))}
 
 
 def filament_info(path: Path, plate: int = 1) -> list[dict]:
@@ -208,6 +216,12 @@ _COMPARE = {
     "wipe_distance": "Wipe distance", "filament_wipe": "Filament wipe",
     "z_hop": "Z hop", "filament_z_hop": "Filament Z hop", "filament_flow_ratio": "Flow ratio",
     "first_layer_speed": "First-layer speed", "outer_wall_speed": "Outer wall speed",
+    "nozzle_diameter": "Nozzle diameter", "curr_bed_type": "Build plate",
+    "filament_max_volumetric_speed": "Maximum volumetric speed", "filament_minimal_purge_on_wipe_tower": "Minimum wipe-tower purge",
+    "filament_purge": "Filament purge", "flush_volumes_vector": "Flush volumes",
+    "flush_multiplier": "Flush multiplier", "filament_flush_multiplier": "Filament flush multiplier",
+    "machine_start_gcode": "Machine start G-code", "machine_end_gcode": "Machine end G-code",
+    "filament_start_gcode": "Filament start G-code", "filament_end_gcode": "Filament end G-code",
 }
 
 
@@ -256,12 +270,34 @@ def compare(left: Path, right: Path, left_plate: int = 1, right_plate: int = 1) 
     for k in sorted((sa.keys() | sb.keys()) - _COMPARE.keys()):
         if any(word in k for word in ("retract", "wipe", "z_hop", "purge", "filament_start_gcode", "filament_end_gcode")):
             values.append({"key": k, "label": k.replace("_", " ").capitalize(), "left": sa.get(k, ""), "right": sb.get(k, "")})
-    sa, ea = _commands(a); sb, eb = _commands(b)
+    start_a, end_a = _commands(a); start_b, end_b = _commands(b)
     def diff(x, y):
         return "\n".join(difflib.unified_diff(x, y, fromfile="working", tofile="LANtern", n=2, lineterm=""))
+    diagnostics = []
+    for k, label in _COMPARE.items():
+        if k not in {"retraction_length", "retraction_speed", "wipe", "wipe_distance", "z_hop", "filament_retraction_length",
+                     "filament_retraction_speed", "filament_wipe", "filament_z_hop", "filament_purge", "flush_volumes_vector",
+                     "flush_multiplier", "filament_flush_multiplier", "filament_minimal_purge_on_wipe_tower"}: continue
+        if sa.get(k) != sb.get(k):
+            diagnostics.append(f"{label}: {sa.get(k) or 'not listed'} → {sb.get(k) or 'not listed'}.")
+    def commands_summary(lines):
+        grouped = {}
+        for line in lines:
+            match = re.match(r"^(G(?:0|1|10|11)|M(?:104|109|140|190|106|107|620|621|622|900)|T\d+)\b([^;]*)", line.strip(), re.I)
+            if not match: continue
+            cmd = match[1].upper()
+            if cmd.startswith("T"): cmd = "T (tool change)"
+            if cmd == "M900": cmd = "M900 (pressure advance)"
+            grouped[cmd] = grouped.get(cmd, 0) + 1
+        return grouped
+    ca, cb = commands_summary(start_a), commands_summary(start_b)
+    for key in sorted(ca.keys() | cb.keys()):
+        if ca.get(key, 0) != cb.get(key, 0):
+            diagnostics.append(f"Start G-code {key}: {ca.get(key, 0)} → {cb.get(key, 0)} commands.")
+    if not diagnostics: diagnostics.append("No differences found in the listed nozzle, purge or retraction settings; this does not rule out a hardware cause.")
     return {"left_plate": left_plate if left_plate in ap else ap[0], "right_plate": right_plate if right_plate in bp else bp[0],
-            "values": values, "start_diff": diff(sa, sb), "end_diff": diff(ea, eb),
-            "left_plates": ap, "right_plates": bp}
+            "values": values, "start_diff": diff(start_a, start_b), "end_diff": diff(end_a, end_b),
+            "left_plates": ap, "right_plates": bp, "diagnostics": diagnostics}
 
 
 def toolpath(path: Path, plate: int = 1, layer: int = 0) -> dict:

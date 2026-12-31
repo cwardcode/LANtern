@@ -45,8 +45,11 @@ public struct SliceJob: Codable, Sendable {
     public let prediction: Int?        // estimated print time in seconds
     public let weight: Double?         // grams
     public let warnings: [String]?
+    public let outside: Bool?
+    public let nozzleDiameter: String?
+    public let bedType: String?
     enum CodingKeys: String, CodingKey {
-        case id, state, error, title, filaments, filamentInfo = "filament_info", cached, plate, prediction, weight, warnings
+        case id, state, error, title, filaments, filamentInfo = "filament_info", cached, plate, prediction, weight, warnings, outside, nozzleDiameter = "nozzle_diameter", bedType = "bed_type"
     }
 }
 
@@ -372,10 +375,41 @@ public struct ProxyClient: Sendable {
         public let startDiff, endDiff: String
         public let leftPlate, rightPlate: Int
         public let leftPlates, rightPlates: [Int]
+        public let diagnostics: [String]?
         enum CodingKeys: String, CodingKey {
             case values, startDiff = "start_diff", endDiff = "end_diff", leftPlate = "left_plate", rightPlate = "right_plate",
-                 leftPlates = "left_plates", rightPlates = "right_plates"
+                 leftPlates = "left_plates", rightPlates = "right_plates", diagnostics
         }
+    }
+
+    public struct PrinterTelemetry: Codable, Sendable {
+        public let state: String
+        public let job: String
+        public let percent: Int
+        public let received: Double?
+    }
+
+    public struct JournalCapture: Codable, Identifiable, Sendable {
+        public let id: String
+        public let stage: String
+        public let date: Double
+    }
+
+    public func telemetry(serial: String) async throws -> PrinterTelemetry {
+        try JSONDecoder().decode(PrinterTelemetry.self, from: try await request("api/printer/telemetry", query: [.init(name: "serial", value: serial)]))
+    }
+
+    public func capture(printerIP: String, accessCode: String) async throws -> Data {
+        try await request("api/camera/snapshot", query: [.init(name: "ip", value: printerIP), .init(name: "code", value: accessCode)], timeout: 25)
+    }
+
+    public func journal(serial: String, job: String) async throws -> [JournalCapture] {
+        try JSONDecoder().decode([JournalCapture].self, from: try await request("api/printer/journal",
+            query: [.init(name: "serial", value: serial), .init(name: "job", value: job)]))
+    }
+
+    public func journalImage(serial: String, job: String, id: String) async throws -> Data {
+        try await request("api/printer/journal/\(id)", query: [.init(name: "serial", value: serial), .init(name: "job", value: job)])
     }
 
     public func compare(leftName: String, left: Data, rightName: String, right: Data,
@@ -463,8 +497,11 @@ public struct ProxyClient: Sendable {
         public let prediction: Int?
         public let weight: Double?
         public let warnings: [String]?
+        public let outside: Bool?
+        public let nozzleDiameter: String?
+        public let bedType: String?
         enum CodingKeys: String, CodingKey {
-            case filamentInfo = "filament_info", md5, plate, plates, preview, prediction, weight, warnings
+            case filamentInfo = "filament_info", md5, plate, plates, preview, prediction, weight, warnings, outside, nozzleDiameter = "nozzle_diameter", bedType = "bed_type"
         }
     }
 

@@ -123,6 +123,37 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(preset, decoded)
     }
 
+    func testJournalModelIdentityAndRecoveryRoundTrip() throws {
+        var lib = Library()
+        var a = PrintRecord(title: "Cube", source: "import", sdPath: "a", md5: "m")
+        a.state = .finished; a.modelID = "site:1"; a.preset = PrintPreset(name: "fine", material: "PLA", filament: "PLA")
+        a.quality = .clog; a.captures = [.init(stage: "Start", photo: "frame.jpg")]
+        lib.record(a)
+        XCTAssertEqual(lib.successful(model: "site:1", title: "different")?.id, a.id)
+        XCTAssertNil(lib.successful(model: "site:2", title: "different"))
+        let copy = try JSONDecoder().decode(Library.self, from: JSONEncoder().encode(lib))
+        XCTAssertEqual(copy, lib)
+        var b = PrintRecord(title: "Cube", source: "import", sdPath: "a", md5: "m")
+        b.state = .running; b.started = Date(); b.recoveryNote = "Disconnected"
+        var status = PrinterStatus(); status.apply(report: ["print": ["gcode_state": "IDLE", "subtask_name": "Cube"]])
+        b.apply(status); XCTAssertEqual(b.state, .unconfirmed)
+        b.state = .running; b.recoveryNote = nil
+        status.apply(report: ["print": ["gcode_state": "FINISH", "subtask_name": "Cube"]])
+        b.reconcile(status); XCTAssertEqual(b.state, .finished)
+    }
+
+    func testPreflightFlagsGeometryNozzleAndExactShortfall() {
+        var status = PrinterStatus(); status.nozzleDiameter = "0.6"; status.sdCard = false
+        var inventory = Inventory()
+        inventory.spools = [Spool(name: "Red", material: "PLA", colorHex: "FFFFFF", remainingGrams: 25, slot: 0)]
+        let checks = PreflightCheck.checks(status: status, connected: true, fresh: true, plate: 1, selectedPlate: "Textured PEI Plate",
+            slicedPlate: "Textured PEI Plate", nozzle: "0.4", outside: true, usage: [use(40)], mapping: [0], inventory: inventory)
+        XCTAssertTrue(checks.contains { $0.title == "Nozzle mismatch" && $0.blocking })
+        XCTAssertTrue(checks.contains { $0.title == "Printable area" && $0.blocking })
+        XCTAssertTrue(checks.contains { $0.title == "SD card" && $0.blocking })
+        XCTAssertTrue(checks.contains { $0.title == "Filament shortfall" && $0.detail.contains("15 g short") && !$0.blocking })
+    }
+
     func testAMSInventorySyncIsStableAndPreservesManualNames() {
         let printer = UUID()
         var inv = Inventory()

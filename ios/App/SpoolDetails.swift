@@ -14,7 +14,12 @@ struct ReplacementSheet: View {
                 if let new = store.inventory.spools.first(where: { $0.id == replacement.new }) { Text("Detected: \(new.name) · \(new.material)") }
                 Text(store.inventory.mergePreview(replacement.new, into: replacement.old)).font(.caption).foregroundStyle(.secondary)
                 Button("New spool — keep both records") { store.inventory.resolve(replacement, correction: false); dismiss() }
-                Button("Correction — keep previous history") { store.inventory.resolve(replacement, correction: true); dismiss() }
+                Button("Correction — keep previous history") {
+                    for i in store.library.history.indices {
+                        store.library.history[i].spoolIDs = store.library.history[i].spoolIDs.map { $0 == replacement.new ? replacement.old : $0 }
+                    }
+                    store.inventory.resolve(replacement, correction: true); dismiss()
+                }
             }.navigationTitle("Filament changed")
         }
     }

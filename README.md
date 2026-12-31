@@ -56,10 +56,9 @@ iPhone app ──MQTT/TLS :8883──▶ printer          status, controls, AMS,
 | AMS filament library | Loaded AMS filaments are automatically added to the inventory and appear in print-start material/filament selectors; RFID/tag IDs prevent duplicates when available, and manual names are preserved |
 | Spool tracking | Edit names, RFID, remaining grams, K-value and Orca profile; recognize a tagged spool across printers; merge duplicates; see loaded backup suggestions and pre-print shortfalls |
 | Spool history | Per-spool load/replacement events and linked print usage; replacement confirmation; archive/empty controls; vendor, price and purchase date |
-| Reliability | Partial AMS reports preserve known tray data; print preflight shows spool cost/remaining grams; journal photos and service timeline; explicit merge preview |
+| Reliability | Partial AMS reports preserve known tray data; print preflight checks status, geometry, nozzle and spool shortfalls; journal photos and service timeline; explicit merge preview |
 | Hardware verification | A supervised checklist records which physical checks were completed; it does not send printer commands |
-
-Firmware release lookup now uses Bambu’s official X1 release-history wiki plus bundled official CDN links. The download page may return a Cloudflare challenge; LANtern does not attempt to bypass it.
+| Firmware lookup | Bambu’s official X1 release-history wiki plus bundled official CDN links; the main download page may return a Cloudflare challenge |
 | Alerts | Local notifications (finished/failed/paused, low AMS filament); plain-English **HMS** explanations; Live Activity + home-screen widget |
 | Push relay | The proxy can watch the printer 24/7 and push to your phone via ntfy (with a camera snapshot), keep the Live Activity current via APNs, fire a Home Assistant webhook, and publish HA sensors over MQTT |
 | Multiple printers | Add named Bambu printers with separate IP, serial, access code, proxy URL and token; fleet status and printer selection on the Printer tab |
@@ -72,6 +71,8 @@ Firmware release lookup now uses Bambu’s official X1 release-history wiki plus
 | File management | SD card search, download to Files, upload, rename, delete with confirmation, and create folders; destructive actions are explicit |
 | Editing and inspection | Basic mesh move, scale, rotate and duplicate; advanced slicing options; toolpath move speed and type; camera snapshots and sharing; G-code macros with confirmation |
 | Firmware | Stage official X1 offline packages unchanged on the printer SD card; an explicitly confirmed experimental MQTT button is shown only below 01.08.05.00 |
+| Print journal | Rate outcomes (adhesion, stringing, clog and more), keep notes/photos, inspect settings and linked spools, and optionally capture start/first layer/completion |
+| G-code diagnostics | Compare retraction, wipe, Z-hop, purge and tool-change/start commands between a known-good file and a LANtern slice |
 
 ## Step-by-step setup
 
@@ -332,6 +333,15 @@ there follows your account settings on each site. Some sign-in providers (notabl
 embedded browsers; use the site's email login, or download in Safari and use **Files → Import**.
 To reprint: **Files → History** (or the SD card tab → tap a `.3mf`), assign filaments, **Reprint**.
 Timelapse: enable *Timelapse* before printing, then play the video from **Files → SD card → timelapse**.
+
+### Print quality, recovery and server interfaces
+
+- **Files → History → swipe a print → Notes**: rate the result, add notes/photos and inspect linked spool and slicing settings. The camera’s **To journal** button saves a frame from a live view to the active print.
+- **Settings → Print journal** enables start, first-layer and completion captures for prints started in LANtern. The phone requests a frame from the proxy when it is connected. To also capture while the phone is offline, set `JOURNAL_CAPTURE=true` on the proxy and configure `PRINTER_IP`, `PRINTER_SERIAL` and `PRINTER_ACCESS_CODE` (or `PRINTERS_JSON`). The proxy keeps the latest ten runs per printer/job; photos remain on the proxy volume and are copied to the phone when it reconnects. Disable the feature to stop automatic captures.
+- **Files → Compare**: compare a known-good sliced 3MF from your PC with a LANtern slice. The new nozzle/purge section highlights retraction, wipe, Z-hop, purge and start-command count differences. It is not a hardware diagnosis or proof of which profile supplied a value.
+- The proxy exposes authenticated `GET /api/printer/telemetry?serial=…`, `GET /api/camera/snapshot?ip=…&code=…`, and `GET /api/printer/journal?serial=…&job=…` plus `GET /api/printer/journal/{id}?serial=…&job=…`. The monitor only reports printers configured on that proxy; an unavailable/stale monitor is not presented as a direct printer connection. A camera request is read-only, and failures never block printing.
+- Reconnects reconcile matching job names and confirmed terminal states. If the phone was offline and only sees a different active job, or an idle printer with an ambiguous old job name, LANtern marks the outcome **Not confirmed** instead of guessing. The UI shows the recovery note. The always-on proxy can provide a recent status when direct MQTT is offline.
+- Preflight checks printer freshness, SD card, model bounds, nozzle and build plate when the file reports them, plus filament mapping and exact estimated shortfalls. It does not verify the physically installed plate when the printer does not report it. A slicer geometry warning is a blocker; a filament shortfall is a warning, not an automatic print stop.
 
 ## Development
 ```

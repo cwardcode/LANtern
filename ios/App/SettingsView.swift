@@ -94,6 +94,13 @@ struct SettingsView: View {
                     Toggle("Filament runout", isOn: $alertsRunout)
                     Toggle("Quiet hours (22:00–07:00)", isOn: $quietHours)
                 }
+                Section("Print journal") {
+                    Toggle("Automatic camera timeline", isOn: $store.journalCaptures)
+                    Text("Captures start, first layer and completion for prints started from LANtern. The proxy must be able to reach the camera; camera failures do not stop a print.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text("To capture while the phone is offline, set JOURNAL_CAPTURE=true on the proxy; LANtern imports those frames when it reconnects.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Section("Optional power control") {
                     TextField("Home Assistant webhook URL", text: $powerURL).keyboardType(.URL).textInputAutocapitalization(.never)
                     Text("Use your own webhook; LANtern never powers off automatically. The endpoint must implement your safety checks.")

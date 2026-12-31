@@ -56,7 +56,7 @@ struct InventoryCard: View {
         .sheet(item: $editing) { EditSpoolSheet(spool: $0) }
         .sheet(item: $detail) { spool in NavigationStack { SpoolDetails(spool: spool) } }
         .confirmationDialog("Merge spool records?", isPresented: Binding(get: { merge != nil }, set: { if !$0 { merge = nil } })) {
-            Button("Merge") { if let (a,b) = merge { store.inventory.merge(a, into: b); merge = nil } }
+            Button("Merge") { if let (a,b) = merge { store.mergeSpools(a, into: b); merge = nil } }
         } message: { if let (a,b) = merge { Text(store.inventory.mergePreview(a, into: b)) } }
     }
 }

@@ -120,6 +120,10 @@ struct DashboardView: View {
                     Text(store.printerIP.isEmpty ? "No printer set up" : "Can't reach printer").font(.headline)
                     Text(store.lastError ?? "Open Settings to add your printer's IP, serial and access code.")
                         .font(.footnote).foregroundStyle(.secondary)
+                    if let id = store.selectedPrinter, let telemetry = store.proxyTelemetry[id] {
+                        Text("Proxy monitor: \(telemetry.state) · \(telemetry.job.isEmpty ? "No job name" : telemetry.job)")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 Spacer()
                 if !store.printerIP.isEmpty { Button("Retry") { store.connect() }.buttonStyle(.borderedProminent) }

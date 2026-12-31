@@ -91,6 +91,7 @@ struct CameraCard: View {
     @State private var sharing = false
     @State private var snapshot: URL?
     @State private var captureError: String?
+    @State private var captureSaved = false
 
     var url: URL? { store.proxy?.cameraURL(printerIP: store.printerIP, accessCode: store.accessCode) }
 
@@ -121,6 +122,17 @@ struct CameraCard: View {
                             do { try data.write(to: url); snapshot = url; sharing = true } catch { captureError = error.localizedDescription }
                         }
                     }.disabled(stream.image == nil)
+                    if let record = store.history.first(where: { $0.started != nil && !$0.terminal && $0.title == store.status.jobName }) {
+                        Button("To journal") {
+                            if let data = stream.image?.jpegData(compressionQuality: 0.9) {
+                                do {
+                                    let name = try store.saveJournalPhoto(data)
+                                    var copy = record; copy.captures.append(.init(stage: "Manual", photo: name))
+                                    store.library.update(copy); captureSaved = true
+                                } catch { captureError = error.localizedDescription }
+                            }
+                        }.disabled(stream.image == nil)
+                    }
                     Spacer()
                     if stream.error != nil { Button("Retry", systemImage: "arrow.clockwise", action: play) }
                     Button("Stop", systemImage: "stop.circle") { live = false; stream.stop() }
@@ -128,6 +140,7 @@ struct CameraCard: View {
                 .buttonStyle(.bordered).font(.footnote)
             }
             if let captureError { Text(captureError).font(.caption).foregroundStyle(.red) }
+            if captureSaved { Text("Saved to the current print journal.").font(.caption).foregroundStyle(.secondary) }
         }
         .onDisappear {
             guard !fullscreen else { return }

@@ -45,6 +45,11 @@ struct CompareView: View {
                 if let error { Text(error).font(.footnote).foregroundStyle(.red) }
                 if let result {
                     Toggle("Only differences", isOn: $differences)
+                    Card(title: "Nozzle / purge diagnostics", icon: "wrench.adjustable") {
+                        ForEach(result.diagnostics ?? [], id: \.self) { item in Text(item).font(.footnote) }
+                        Text("This compares G-code, not hardware. The settings list is not proof of where each value originated.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Card(title: "Settings", icon: "slider.horizontal.3") {
                         let values = differences ? result.values.filter { $0.left != $0.right } : result.values
                         if values.isEmpty { Text("No differences in the listed settings.").foregroundStyle(.secondary) }

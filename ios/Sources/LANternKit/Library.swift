@@ -2,6 +2,14 @@ import Foundation
 
 public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
     public enum State: String, Codable, Sendable { case submitted, accepted, preparing, running, paused, finished, failed, stopped, rejected, unconfirmed }
+    public enum Quality: String, Codable, CaseIterable, Sendable { case good = "Great print", adhesion = "First-layer adhesion", stringing = "Stringing", clog = "Clog / buildup", other = "Other issue" }
+    public struct Capture: Codable, Hashable, Identifiable, Sendable {
+        public var id = UUID()
+        public var stage: String
+        public var photo: String
+        public var date = Date()
+        public init(stage: String, photo: String) { self.stage = stage; self.photo = photo }
+    }
     public var id = UUID()
     public var date: Date
     public var title: String
@@ -27,10 +35,15 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
     public var notes = ""
     public var uploadConfirmed = false
     public var photos: [String] = []
+    public var modelID: String?
+    public var quality: Quality?
+    public var captures: [Capture] = []
+    public var lastTelemetry: Date?
+    public var recoveryNote: String?
 
     enum CodingKeys: String, CodingKey {
         case id, date, title, source, sdPath, md5, thumbnail, filaments, plate, state, started, ended, progress, reason
-        case sequenceID, spoolIDs, deductedGrams, usageOverride, preset, mapping, printerID, cost, notes, uploadConfirmed, photos
+        case sequenceID, spoolIDs, deductedGrams, usageOverride, preset, mapping, printerID, cost, notes, uploadConfirmed, photos, modelID, quality, captures, lastTelemetry, recoveryNote
     }
 
     public init(from decoder: Decoder) throws {
@@ -53,6 +66,11 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
         notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
         uploadConfirmed = try c.decodeIfPresent(Bool.self, forKey: .uploadConfirmed) ?? false
         photos = try c.decodeIfPresent([String].self, forKey: .photos) ?? []
+        modelID = try c.decodeIfPresent(String.self, forKey: .modelID)
+        quality = try c.decodeIfPresent(Quality.self, forKey: .quality)
+        captures = try c.decodeIfPresent([Capture].self, forKey: .captures) ?? []
+        lastTelemetry = try c.decodeIfPresent(Date.self, forKey: .lastTelemetry)
+        recoveryNote = try c.decodeIfPresent(String.self, forKey: .recoveryNote)
     }
 
     public init(date: Date = Date(), title: String, source: String, sdPath: String, md5: String,
@@ -85,6 +103,7 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
 
     public mutating func apply(_ status: PrinterStatus, now: Date = Date()) {
         guard !terminal else { return }
+        if status.telemetry { lastTelemetry = now }
         if status.command == "project_file", let sequenceID, status.sequenceID == sequenceID, let result = status.commandResult {
             if ["SUCCESS", "OK", "0"].contains(result.uppercased()) {
                 if state == .submitted { state = .accepted }
@@ -93,7 +112,8 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
             }
         }
         if state == .rejected { return }
-        if status.jobName != title && !(status.jobName.isEmpty && started != nil) { return }
+        if !status.jobName.isEmpty && status.jobName != title { return }
+        if status.jobName.isEmpty && started == nil { return }
         switch status.gcodeState {
         case "PREPARE", "RUNNING", "PAUSE":
             if started == nil { started = now }
@@ -107,8 +127,17 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
                 reason = status.stageName ?? status.printError.flatMap { $0 == 0 ? nil : String(format: "Printer error: 0x%08X", $0) }
             }
         case "IDLE" where started != nil:
-            state = .stopped; ended = now
+            if recoveryNote != nil { state = .unconfirmed; ended = now }
+            else { state = .stopped; ended = now }
         default: break
+        }
+    }
+
+    public mutating func reconcile(_ state: PrinterStatus, now: Date = Date()) {
+        guard !terminal, started != nil, !state.jobName.isEmpty, state.jobName == title else { return }
+        if state.gcodeState == "FINISH" || state.gcodeState == "FAILED" {
+            if state.gcodeState == "FINISH" { self.state = .finished; progress = 100 } else { self.state = .failed }
+            ended = now
         }
     }
 
@@ -121,6 +150,7 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
     public mutating func retry() {
         id = UUID(); date = Date(); state = nil; started = nil; ended = nil; progress = 0
         reason = nil; sequenceID = nil; deductedGrams = []; usageOverride = nil
+        quality = nil; captures = []; photos = []; notes = ""; lastTelemetry = nil; recoveryNote = nil
     }
 }
 
@@ -183,6 +213,11 @@ public struct Library: Codable, Equatable, Sendable {
     }
 
     public mutating func update(_ r: PrintRecord) { record(r) }
+    public func successful(model: String?, title: String, printer: UUID? = nil) -> PrintRecord? {
+        func eligible(_ r: PrintRecord) -> Bool { r.state == .finished && r.preset != nil && (printer == nil || r.printerID == printer) }
+        if let model, let record = history.first(where: { $0.modelID == model && eligible($0) }) { return record }
+        return history.first { $0.title == title && eligible($0) }
+    }
 }
 
 public struct Spool: Codable, Identifiable, Hashable, Sendable {
@@ -397,6 +432,7 @@ public struct Inventory: Codable, Equatable, Sendable {
             if spools[to].slot == nil { spools[to].slot = spools[from].slot; spools[to].printerID = spools[from].printerID }
             if spools[to].profile.isEmpty { spools[to].profile = spools[from].profile }
             for i in events.indices where events[i].spool == source { events[i].spool = target }
+            event(target, spools[to].printerID, spools[to].slot, "Merged \(spools[from].name) and its history")
             spools.remove(at: from)
         }
 

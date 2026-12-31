@@ -36,6 +36,7 @@ HA_MQTT_USER = os.getenv("HA_MQTT_USER", "")
 HA_MQTT_PASSWORD = os.getenv("HA_MQTT_PASSWORD", "")
 # Attach a camera frame to ntfy alerts (the image goes to your ntfy server).
 NTFY_SNAPSHOT = os.getenv("NTFY_SNAPSHOT", "true").lower() not in ("false", "0", "no")
+JOURNAL_CAPTURE = os.getenv("JOURNAL_CAPTURE", "false").lower() in ("true", "1", "yes")
 # Optional Live Activity push: an APNs auth key from your Apple developer account.
 APNS_KEY_FILE = os.getenv("APNS_KEY_FILE") or str(DATA_DIR / "apns.p8")
 APNS_KEY_ID = os.getenv("APNS_KEY_ID", "")

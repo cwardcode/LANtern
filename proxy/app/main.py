@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from . import apns, config, firmware, hms, jobs, mesh, monitor, printer_ftp, profiles, slicer, threemf
+from . import apns, config, firmware, hms, jobs, journal, mesh, monitor, printer_ftp, profiles, slicer, threemf
 from .providers import all_providers
 from .providers.base import ProviderUnsupported
 
@@ -66,6 +66,38 @@ def diagnostics(serial: str = ""):
     return {"apns": apns.enabled(), "sandbox": config.APNS_SANDBOX,
             "start_tokens": len(apns.available_tokens("start", serial)), "update_tokens": len(apns.available_tokens("update", serial)),
             "monitor": any(p["serial"] == serial for p in config.printer_configs()) if serial else bool(config.printer_configs())}
+
+
+@app.get("/api/printer/telemetry", dependencies=[Depends(auth)])
+def telemetry(serial: str):
+    watcher = monitor.MONITORS.get(serial)
+    if watcher is None: raise HTTPException(404, "No proxy monitor is configured for this printer")
+    if watcher.received is None: raise HTTPException(503, "The proxy has not received printer status")
+    return {"state": watcher.state.get("gcode_state", ""), "job": watcher.state.get("subtask_name", ""),
+            "percent": watcher.state.get("mc_percent", 0), "received": watcher.received}
+
+
+@app.get("/api/camera/snapshot", dependencies=[Depends(auth)])
+async def camera_snapshot(ip: str, code: str):
+    data = await asyncio.to_thread(monitor.snapshot, ip, code)
+    if not data: raise HTTPException(502, "No camera frame received")
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/printer/journal", dependencies=[Depends(auth)])
+def printer_journal(serial: str, job: str):
+    if serial not in {p["serial"] for p in config.printer_configs()}: raise HTTPException(404, "No proxy monitor is configured for this printer")
+    try: return journal.latest(serial, job)
+    except ValueError as e: raise HTTPException(422, str(e)) from e
+
+
+@app.get("/api/printer/journal/{name}", dependencies=[Depends(auth)])
+def printer_journal_image(name: str, serial: str, job: str):
+    if serial not in {p["serial"] for p in config.printer_configs()}: raise HTTPException(404, "No proxy monitor is configured for this printer")
+    try: data = journal.image(serial, job, name)
+    except ValueError as e: raise HTTPException(422, str(e)) from e
+    if data is None: raise HTTPException(404, "No journal capture")
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/profiles", dependencies=[Depends(auth)])
@@ -170,7 +202,8 @@ async def create_job(req: JobRequest):
 def _view(job: jobs.Job):
     return {"id": job.id, "state": job.state, "error": job.error, "title": job.title, "filaments": job.filaments, "filament_info": job.filament_info, "cached": job.cached,
             "plate": job.plate, "prediction": job.summary.get("prediction", 0), "weight": job.summary.get("weight", 0),
-            "warnings": job.summary.get("warnings", [])}
+            "warnings": job.summary.get("warnings", []), "outside": job.summary.get("outside", False),
+            "nozzle_diameter": job.summary.get("nozzle_diameter", ""), "bed_type": job.summary.get("bed_type", "")}
 
 
 def _get(job_id: str) -> jobs.Job:
@@ -516,7 +549,7 @@ async def printer_file_info(req: PrinterRef, path: str, plate: int = 0):
         chosen = plate if plate in available else (available[0] if available else 1)
         return {"filament_info": threemf.filament_info(tmp, chosen), "md5": printer_ftp.md5(tmp),
                 "plate": chosen, "plates": available, "preview": _png(threemf.plate_thumbnail(tmp, chosen)),
-                **threemf.summary(tmp, chosen)}
+                **threemf.summary(tmp, chosen), **threemf.machine_settings(tmp, chosen)}
     finally:
         shutil.rmtree(tmp.parent, ignore_errors=True)
 

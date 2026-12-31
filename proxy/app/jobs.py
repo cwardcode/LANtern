@@ -36,7 +36,7 @@ class Job:
 JOBS: dict[str, Job] = {}
 
 
-SLICE_VERSION = 4  # bump when slicing changes, so older cached results are not reused
+SLICE_VERSION = 5  # bump when slicing changes, so older cached results are not reused
 
 MODEL_SUFFIXES = (".stl", ".3mf", ".step", ".stp")
 
@@ -133,6 +133,7 @@ async def run(job: Job, provider: str | None, model_id: str, file_id: str, file_
         job.plate = plate if plate in sliced or not sliced else sliced[0]
         job.filament_info = threemf.filament_info(job.result, job.plate)
         job.summary = threemf.summary(job.result, job.plate)
+        job.summary.update(threemf.machine_settings(job.result, job.plate))
         job.state = "done"
     except httpx.HTTPError:
         job.state = "failed"
