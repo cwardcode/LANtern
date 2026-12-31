@@ -1,4 +1,5 @@
 import os
+import json
 from pathlib import Path
 
 DATA_DIR = Path(os.getenv("DATA_DIR", "/tmp/lantern"))
@@ -13,6 +14,20 @@ CULTS_KEY = os.getenv("CULTS3D_KEY", "")
 PRINTER_IP = os.getenv("PRINTER_IP", "")
 PRINTER_SERIAL = os.getenv("PRINTER_SERIAL", "")
 PRINTER_CODE = os.getenv("PRINTER_ACCESS_CODE", "")
+def printer_configs() -> list[dict]:
+    """Additional same-server monitors; primary remains compatible with the original .env variables."""
+    extra = os.getenv("PRINTERS_JSON", "")
+    if extra:
+        data = json.loads(extra)
+        if not isinstance(data, list) or any(not isinstance(p, dict) or not all(p.get(k) for k in ("ip", "serial", "code")) for p in data):
+            raise ValueError("PRINTERS_JSON must be a list of objects with ip, serial and code")
+    else:
+        data = []
+    primary = {"ip": PRINTER_IP, "serial": PRINTER_SERIAL, "code": PRINTER_CODE} if PRINTER_IP and PRINTER_SERIAL and PRINTER_CODE else None
+    out = [primary] if primary else []
+    for item in data:
+        if not any(p["serial"] == item["serial"] for p in out): out.append(item)
+    return out
 NTFY_URL = os.getenv("NTFY_URL", "")  # e.g. https://ntfy.sh/my-secret-topic
 HA_WEBHOOK_URL = os.getenv("HA_WEBHOOK_URL", "")
 HA_MQTT_HOST = os.getenv("HA_MQTT_HOST", "")

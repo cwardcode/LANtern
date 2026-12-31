@@ -13,7 +13,7 @@ struct InventoryCard: View {
             if store.inventory.spools.isEmpty {
                 Text("Add your spools to track how much filament is left.").font(.footnote).foregroundStyle(.secondary)
             }
-            ForEach(store.inventory.spools) { sp in
+            ForEach(store.scopedInventory.spools) { sp in
                 HStack(spacing: 12) {
                     SpoolView(colorHex: sp.colorHex).frame(width: 32, height: 32)
                     VStack(alignment: .leading, spacing: 4) {
@@ -23,9 +23,9 @@ struct InventoryCard: View {
                     }
                     Menu {
                         ForEach(slots) { t in
-                            Button("AMS \(t.amsId + 1) slot \(t.trayId + 1)") { store.inventory.assign(sp.id, toSlot: t.id) }
+                            Button("AMS \(t.amsId + 1) slot \(t.trayId + 1)") { store.assignSpool(sp.id, slot: t.id) }
                         }
-                        Button("Not loaded") { store.inventory.assign(sp.id, toSlot: nil) }
+                        Button("Not loaded") { store.assignSpool(sp.id, slot: nil) }
                         Button("Delete", role: .destructive) { store.inventory.spools.removeAll { $0.id == sp.id } }
                     } label: {
                         Text(sp.slot.map { "AMS \($0 / 4 + 1)·\($0 % 4 + 1)" } ?? "Unloaded").font(.caption.weight(.semibold))
@@ -61,8 +61,10 @@ private struct AddSpoolSheet: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add") {
-                        store.inventory.spools.append(Spool(name: name.isEmpty ? material : name, material: material,
-                                                            colorHex: color.hexString, totalGrams: grams))
+                        var spool = Spool(name: name.isEmpty ? material : name, material: material,
+                                          colorHex: color.hexString, totalGrams: grams)
+                        spool.printerID = store.selectedPrinter
+                        store.inventory.spools.append(spool)
                         dismiss()
                     }
                 }

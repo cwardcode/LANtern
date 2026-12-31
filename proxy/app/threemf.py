@@ -262,3 +262,53 @@ def compare(left: Path, right: Path, left_plate: int = 1, right_plate: int = 1) 
     return {"left_plate": left_plate if left_plate in ap else ap[0], "right_plate": right_plate if right_plate in bp else bp[0],
             "values": values, "start_diff": diff(sa, sb), "end_diff": diff(ea, eb),
             "left_plates": ap, "right_plates": bp}
+
+
+def toolpath(path: Path, plate: int = 1, layer: int = 0) -> dict:
+    lines, available = _gcode(path, plate)
+    if not lines: raise ValueError("This file does not contain sliced G-code.")
+    heights = []
+    pending = False
+    for line in lines:
+        m = re.match(r";\s*(?:Z_HEIGHT|Z):\s*([0-9.]+)", line, re.I)
+        if re.match(r";\s*(?:LAYER_CHANGE|CHANGE_LAYER|LAYER:)", line, re.I):
+            if pending: heights.append(heights[-1] if heights else 0)
+            pending = True
+        if m and pending:
+            heights.append(round(float(m[1]), 3)); pending = False
+    if pending: heights.append(heights[-1] if heights else 0)
+    if not heights:
+        for line in lines:
+            m = re.match(r";\s*LAYER:\s*(\d+)", line, re.I)
+            if m: heights.append(float(m[1]))
+    chosen = max(0, min(layer, max(0, len(heights) - 1)))
+    segments = []
+    x = y = z = e = 0.0
+    extruder = 0
+    relative = False
+    layer_index = -1
+    current_type = "other"
+    for line in lines:
+        if re.match(r";\s*(?:LAYER_CHANGE|CHANGE_LAYER|LAYER:)", line, re.I):
+            layer_index += 1
+        if line.startswith(";TYPE:"):
+            current_type = line[6:].strip().lower()
+        if line.startswith(("M620 S", "T")) and re.match(r"^(?:M620 S|T)(\d+)", line):
+            m = re.match(r"^(?:M620 S|T)(\d+)", line)
+            if m and int(m[1]) < 16: extruder = int(m[1])
+        if line.startswith(("M82", "M83")): relative = line.startswith("M83")
+        if not line.startswith(("G0 ", "G1 ", "G2 ", "G3 ")): continue
+        words = {w[0]: w[1:] for w in line.split(";", 1)[0].split()[1:]}
+        try:
+            nx, ny, nz = float(words.get("X", x)), float(words.get("Y", y)), float(words.get("Z", z))
+            ne = float(words.get("E", e if not relative else 0))
+        except ValueError: continue
+        if layer_index == chosen and ("X" in words or "Y" in words):
+            active = "travel" if "E" not in words or (ne <= 0 if relative else ne <= e) else current_type
+            if len(segments) < 15000 and (abs(nx - x) + abs(ny - y) > 0.001):
+                segments.append([round(x, 2), round(y, 2), round(nx, 2), round(ny, 2), extruder, active])
+        if "E" in words: e = ne if not relative else e + ne
+        x, y, z = nx, ny, nz
+    if not heights:
+        heights = [0] * max(1, layer_index + 1)
+    return {"layer": chosen, "layers": len(heights), "heights": heights, "segments": segments, "plate": plate if plate in available else available[0]}

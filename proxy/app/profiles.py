@@ -23,6 +23,37 @@ def list_profiles(kind: str) -> list[str]:
     return sorted(n for (k, n) in _index() if k == kind)
 
 
+def machine_process(machine: str, requested: str) -> str:
+    if "X1" in machine or requested != config.DEFAULT_PROCESS:
+        return requested
+    suffix = "A1M" if "A1 mini" in machine else "A1" if "A1" in machine else "P1P" if "P1S" in machine or "P1P" in machine else ""
+    if suffix:
+        candidate = f"0.20mm Standard @BBL {suffix}"
+        if ("process", candidate) in _index():
+            return candidate
+    return requested
+
+
+def machine_filament(machine: str, name: str) -> str:
+    if "X1" in machine or not name.endswith("@BBL X1C"):
+        return name
+    suffix = "A1M" if "A1 mini" in machine else "A1" if "A1" in machine else "P1S" if "P1S" in machine else "P1P" if "P1P" in machine else ""
+    if suffix:
+        candidate = name.removesuffix("@BBL X1C") + "@BBL " + suffix
+        if ("filament", candidate) in _index(): return candidate
+        for nozzle in ("0.4 nozzle", "0.2 nozzle", "0.6 nozzle", "0.8 nozzle"):
+            if nozzle in machine:
+                specific = candidate + " " + nozzle
+                if ("filament", specific) in _index(): return specific
+                break
+        if suffix == "P1S":
+            candidate = name.removesuffix("@BBL X1C") + "@BBL P1P"
+            if ("filament", candidate) in _index(): return candidate
+        generic = name.removesuffix(" @BBL X1C")
+        if ("filament", generic) in _index(): return generic
+    return name
+
+
 def resolve(kind: str, name: str) -> dict:
     path = _index().get((kind, name))
     if path is None:

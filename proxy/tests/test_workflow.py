@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 
 from fastapi.testclient import TestClient
 
-from app import config, jobs, mesh, slicer, threemf
+from app import config, jobs, mesh, profiles, slicer, threemf
 from app.main import app
 
 
@@ -93,3 +93,25 @@ def test_color_cache_changes_and_cli_flags(tmp_path, monkeypatch):
     monkeypatch.setattr(slicer.asyncio, "create_subprocess_exec", exec_)
     asyncio.run(slicer.slice_model(src, tmp_path, "M", "P", ["A", "A"], colors=["#FFFFFF", "#FF0000"]))
     assert "--filament-colour" in calls[0] and "#FFFFFF;#FF0000" in calls[0]
+
+
+def test_toolpath_layers_travel_and_extrusion(tmp_path):
+    p = tmp_path / "tool.3mf"
+    with zipfile.ZipFile(p, "w") as z:
+        z.writestr("Metadata/plate_1.gcode", ";LAYER_CHANGE\n;Z:0.2\nG90\nM82\nG1 X1 Y1\nG1 X2 Y2 E1\n;LAYER_CHANGE\n;Z:0.4\nG1 X3 Y3\n")
+    a = threemf.toolpath(p, 1, 0)
+    b = threemf.toolpath(p, 1, 1)
+    assert a["layers"] == 2 and a["heights"] == [0.2, 0.4]
+    assert a["segments"][-1][-1] == "other" and b["segments"][-1][-1] == "travel"
+
+
+def test_printer_config_and_machine_profile(monkeypatch):
+    monkeypatch.setattr(config, "PRINTER_IP", "1")
+    monkeypatch.setattr(config, "PRINTER_SERIAL", "A")
+    monkeypatch.setattr(config, "PRINTER_CODE", "x")
+    monkeypatch.setenv("PRINTERS_JSON", '[{"ip":"2","serial":"B","code":"y"},{"ip":"1","serial":"A","code":"x"}]')
+    assert [p["serial"] for p in config.printer_configs()] == ["A", "B"]
+    monkeypatch.setattr(profiles, "_index", lambda: {("process", "0.20mm Standard @BBL P1P"): None,
+                                                   ("filament", "Bambu PLA Basic @BBL P1S 0.4 nozzle"): None})
+    assert profiles.machine_process("Bambu Lab P1S 0.4 nozzle", config.DEFAULT_PROCESS) == "0.20mm Standard @BBL P1P"
+    assert profiles.machine_filament("Bambu Lab P1S 0.4 nozzle", "Bambu PLA Basic @BBL X1C") == "Bambu PLA Basic @BBL P1S 0.4 nozzle"

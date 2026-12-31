@@ -117,8 +117,9 @@ def discovery_messages(serial: str) -> list[tuple[str, str]]:
 
 
 class Monitor:
-    def __init__(self, ip: str, serial: str, code: str, notifier: Notifier | None = None):
+    def __init__(self, ip: str, serial: str, code: str, notifier: Notifier | None = None, name: str = "", push: bool = True):
         self.ip, self.serial, self.code = ip, serial, code
+        self.name, self.push = name, push
         self.notifier = notifier or Notifier(lambda: snapshot(ip, code))
         self.pusher = apns.LiveActivityPusher()
         self.state: dict = {}
@@ -137,14 +138,14 @@ class Monitor:
             log.error("monitor not started: %s", e)
             return
         if config.HA_MQTT_HOST:
-            self.ha = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="lantern-ha")
+            self.ha = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"lantern-ha-{self.serial}")
             if config.HA_MQTT_USER:
                 self.ha.username_pw_set(config.HA_MQTT_USER, config.HA_MQTT_PASSWORD)
             self.ha.connect_async(config.HA_MQTT_HOST, config.HA_MQTT_PORT)
             self.ha.loop_start()
             for topic, payload in discovery_messages(self.serial):
                 self.ha.publish(topic, payload, retain=True)
-        c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="lantern-monitor")
+        c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"lantern-monitor-{self.serial}")
         c.username_pw_set("bblp", self.code)
         c.tls_set(cert_reqs=ssl.CERT_NONE)
         c.tls_insecure_set(True)
@@ -169,7 +170,7 @@ class Monitor:
 
     def _notify(self, events: list[tuple[str, str]]) -> None:
         for title, body in events:
-            self.notifier.send(title, body)
+            self.notifier.send(f"{title} · {self.name}" if self.name else title, body)
 
     def handle(self, report: dict) -> None:
         old = dict(self.state)
@@ -177,6 +178,6 @@ class Monitor:
         events = detect_events(old, self.state)
         if events:  # a snapshot takes seconds, so don't hold up the MQTT thread
             threading.Thread(target=self._notify, args=(events,), daemon=True).start()
-        self.pusher.handle(self.state)
+        if self.push: self.pusher.handle(self.state)
         if self.ha:
             self.ha.publish(f"lantern/{self.serial}/state", json.dumps(self.state))

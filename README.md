@@ -29,6 +29,12 @@ iPhone app ──MQTT/TLS :8883──▶ printer          status, controls, AMS,
 | Inventory | Track spools by weight, assign them to AMS slots; confirmed print progress deducts estimated usage; correct failed/stopped usage manually; warnings for shortfalls and low spools |
 | Alerts | Local notifications (finished/failed/paused, low AMS filament); plain-English **HMS** explanations; Live Activity + home-screen widget |
 | Push relay | The proxy can watch the printer 24/7 and push to your phone via ntfy (with a camera snapshot), keep the Live Activity current via APNs, fire a Home Assistant webhook, and publish HA sensors over MQTT |
+| Multiple printers | Add named Bambu printers with separate IP, serial, access code, proxy URL and token; fleet status and printer selection on the Printer tab |
+| Print queue | Per-printer manual queue; reorder jobs, add models from the local library, review the file and explicitly confirm each start |
+| Filament recovery | Runout alerts, matching loaded AMS backups, and guidance to check the printer before resuming |
+| Toolpaths | Scrub sliced layers and filter travel/extrusion and filament; estimate material and optional electricity cost |
+| Local library | Save model files on the phone, search names/tags, add notes and open files for slicing |
+| Maintenance | Per-printer reminders for plate cleaning, nozzle replacement and other tasks; record completion dates |
 
 ## Step-by-step setup
 
@@ -53,6 +59,7 @@ curl http://localhost:8787/health
 | `THINGIVERSE_TOKEN` | Enables Thingiverse ([app token](https://www.thingiverse.com/developers)) |
 | `MYMINIFACTORY_KEY` | Enables MyMiniFactory ([API key](https://www.myminifactory.com/settings/developer)) |
 | `CULTS3D_USER`, `CULTS3D_KEY` | Enables experimental Cults3D search (your username and an [API key](https://cults3d.com/en/api/keys)); download on Cults3D and import the file |
+| `PRINTERS_JSON` | Optional JSON list of extra printers for the same proxy: `[{ "ip": "192.168.1.51", "serial": "SERIAL", "code": "ACCESSCODE", "name": "Second printer" }]`. Keep the primary `PRINTER_*` above for APNs; extra monitors currently support notifications/HA, not Live Activity push. |
 
 Printables and MakerWorld need no key. `/health` lists the enabled providers. The first build downloads OrcaSlicer
 and takes several minutes. Do not expose port 8787 to the internet; the camera URL carries the access code.
@@ -234,6 +241,13 @@ Settings tab:
 2. Proxy URL, for example `http://homeassistant.local:8787`, plus the `LANTERN_TOKEN` if set.
 3. Optionally turn on **Show adult (NSFW) models**.
 4. **Save & reconnect**. The Printer tab should show *Connected*.
+5. To add another printer, use **Settings → Printers → Add printer**. Give it a name, IP, access code and its own proxy URL/token if it uses a separate server. Save it before switching. The Printer tab shows fleet status and lets you select the active printer; commands, history and queues are scoped to that selection. Existing single-printer settings migrate automatically.
+
+**Queue and local library:** Files → Library saves model files on the phone; swipe a row to add tags/notes or delete it. Files → Queue adds a library model to the active printer. Reorder rows with Edit, review the job and clear the bed before explicitly starting it. The queue never starts a job automatically. The saved file remains local to that phone.
+
+**Toolpaths and costs:** After slicing, use **Inspect layer toolpaths**; select a layer, toggle travel or filter by filament. The viewer is a G-code projection, not collision detection. Configure filament price/kg, electricity price/kWh and average watts in Settings → Costs. The estimate uses slicer grams and slicer time, or elapsed time after completion; it is not a meter reading.
+
+**Runout and maintenance:** The Filament and Printer tabs suggest loaded compatible AMS backups and flag a runout pause. LANtern does not silently change a running job's filament mapping. Follow the printer's refill prompt before resuming. Add per-printer maintenance reminders in Settings → Printer care and mark them done when completed.
 
 ### 4. Print a model
 Models → pick a model → **Download from website** → tap the site's download button → choose material and
@@ -304,6 +318,7 @@ The SwiftUI app target only builds on macOS/Xcode. Layout: `proxy/app` (FastAPI,
 - Push while the app is closed requires the proxy monitor and ntfy; Live Activity push additionally needs your APNs key. Apple accepted a test push (HTTP 200); display on the phone was not confirmed.
 - Skipping objects is built on the community-documented `skip_objects` command; object listing is verified, the command itself has **not** been tried on the printer.
 - Inventory deduction is a slicer-based estimate scaled by confirmed progress; it cannot measure actual extrusion. Correct failed/stopped usage in History.
+- Multi-printer routing and profile selection are implemented; only the X1C was available for hardware verification. The queue never starts a job automatically. Extra printers sharing one proxy currently use that proxy for notifications/Home Assistant, while Live Activity push remains assigned to the primary printer.
 
 ### Hardware acceptance checklist
 With the printer supervised, bed clear, and no active job: enable LAN-only mode and Developer Mode;

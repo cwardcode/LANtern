@@ -1,0 +1,33 @@
+import XCTest
+@testable import LANternKit
+
+final class FleetTests: XCTestCase {
+    func testFleetAndQueueModelsRoundTrip() throws {
+        let p = PrinterProfile(name: "Second", ip: "192.168.1.8", serial: "S")
+        let item = QueueItem(printerID: p.id, title: "Cube", file: "model", plate: 2)
+        let decoded = try JSONDecoder().decode(QueueItem.self, from: JSONEncoder().encode(item))
+        XCTAssertEqual(item, decoded)
+        XCTAssertEqual(item.printerID, p.id)
+        let m = Maintenance(printerID: p.id, name: "Clean plate", intervalDays: 7)
+        XCTAssertTrue(m.due())
+        var done = m; done.last = Date()
+        XCTAssertFalse(done.due())
+    }
+
+    func testRunoutAlternativesMatchMaterialAndPreferColor() {
+        func tray(_ id: Int, _ type: String, _ color: String, _ remain: Int) -> AMSTray {
+            AMSTray(id: id, amsId: 0, trayId: id, type: type, colorHex: color, remain: remain, infoIdx: "", tempMin: 0, tempMax: 0)
+        }
+        var status = PrinterStatus()
+        status.ams = [AMSUnit(id: 0, humidity: 0, humidityPercent: nil, temperature: nil,
+                              trays: [tray(0, "PLA", "FF0000", 0), tray(1, "PLA", "0000FF", 80),
+                                      tray(2, "PLA", "FF0000", 50), tray(3, "PETG", "FF0000", 90)])]
+        XCTAssertEqual(Runout.alternatives(0, status: status).map(\.id), [2, 1])
+    }
+
+    func testCostEstimate() {
+        var costs = CostSettings()
+        costs.filamentPerKg = 20; costs.electricityPerKWh = 0.3; costs.watts = 200
+        XCTAssertEqual(costs.estimate(grams: 100, seconds: 3600), 2.06, accuracy: 0.001)
+    }
+}

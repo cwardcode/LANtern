@@ -11,7 +11,7 @@ struct HistoryView: View {
 
     var body: some View {
         List {
-            ForEach(store.library.history) { r in
+            ForEach(store.history) { r in
                 Button { reprinting = r } label: {
                     HStack(spacing: 12) {
                         thumb(r).frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -24,6 +24,7 @@ struct HistoryView: View {
                                     .font(.caption).foregroundStyle(r.state == .failed || r.state == .rejected ? .red : .secondary)
                             }
                             if let reason = r.reason { Text(reason).font(.caption).foregroundStyle(.red).lineLimit(2) }
+                            if let cost = r.cost { Text("Estimated cost: \(cost, format: .currency(code: Locale.current.currency?.identifier ?? "USD"))").font(.caption).foregroundStyle(.secondary) }
                         }
                         Spacer()
                         Image(systemName: "arrow.clockwise").foregroundStyle(Color.accentGreen)
@@ -39,10 +40,13 @@ struct HistoryView: View {
                     }
                 }
             }
-            .onDelete { store.library.history.remove(atOffsets: $0) }
+            .onDelete { offsets in
+                let ids = offsets.map { store.history[$0].id }
+                store.library.history.removeAll { ids.contains($0.id) }
+            }
         }
         .overlay {
-            if store.library.history.isEmpty {
+            if store.history.isEmpty {
                 ContentUnavailableView("No prints yet", systemImage: "clock.arrow.circlepath",
                                        description: Text("Prints you start from LANtern appear here for easy reprinting."))
             }
@@ -96,7 +100,7 @@ struct ReprintSheet: View {
                     if !usage.isEmpty {
                         Card(title: "Assign filaments", icon: "square.stack.3d.up.fill") {
                             MappingEditor(usage: usage, mapping: $mapping, trays: trays)
-                            ForEach(store.inventory.shortfalls(usage: usage, mapping: mapping)) { sp in
+                            ForEach(store.scopedInventory.shortfalls(usage: usage, mapping: mapping)) { sp in
                                 Label("\(sp.name) may run out", systemImage: "exclamationmark.triangle.fill")
                                     .font(.footnote).foregroundStyle(.orange)
                             }
@@ -177,6 +181,7 @@ struct ImportView: View {
     var model: ModelSummary?
     @State var file: URL?
     var downloaded = false
+    var queued: QueueItem? = nil
     @State private var zipNames: [String] = []
     @State private var picking = false
     @State private var material = "PLA"
@@ -242,7 +247,7 @@ struct ImportView: View {
                     }
                     Picker("Filament profile", selection: $filament) {
                         ForEach(Array(Set([PrintView.profile(for: material), filament] + profiles.filter {
-                            $0.contains("@BBL X1C") && $0.uppercased().contains(material.uppercased())
+                            $0.uppercased().contains(material.uppercased()) && ($0.contains("@BBL X1C") || $0.contains("@BBL \(profileSuffix)"))
                         })).sorted(), id: \.self) { Text($0.replacingOccurrences(of: " @BBL X1C", with: "")).tag($0) }
                     }
                     SliceOptionsEditor(layerHeight: $layerHeight, infill: $infill, supportsOn: $supportsOn, supports: $supports)
@@ -280,9 +285,14 @@ struct ImportView: View {
                 if let job, !done {
                     PreviewCard(image: preview, prediction: job.prediction, weight: job.weight,
                                 warnings: job.warnings ?? [])
+                    NavigationLink("Inspect layer toolpaths") { ToolpathView(job: job) }.buttonStyle(.bordered)
+                    if let seconds = job.prediction {
+                        Text("Estimated cost: \(store.costs.estimate(grams: job.weight ?? 0, seconds: seconds), format: .currency(code: Locale.current.currency?.identifier ?? "USD"))")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     Card(title: "Assign filaments", icon: "square.stack.3d.up.fill") {
                         MappingEditor(usage: job.filamentInfo, mapping: $mapping, trays: trays)
-                        ForEach(store.inventory.shortfalls(usage: job.filamentInfo, mapping: mapping)) { sp in
+                        ForEach(store.scopedInventory.shortfalls(usage: job.filamentInfo, mapping: mapping)) { sp in
                             Label("\(sp.name) may run out (\(Int(sp.remainingGrams)) g left)", systemImage: "exclamationmark.triangle.fill")
                                 .font(.footnote).foregroundStyle(.orange)
                         }
@@ -326,6 +336,8 @@ struct ImportView: View {
         }
         .task(id: file) { await inspect() }
         .task { await loadProfiles() }
+        .onAppear { if let queued { plate = queued.plate } }
+        .onChange(of: store.selectedPrinter) { job = nil; status = nil; inspected = nil; inspection = nil; profiles = []; Task { await loadProfiles() } }
         .onChange(of: sliceSettings) {
             if job != nil { job = nil; status = nil }
         }
@@ -334,6 +346,15 @@ struct ImportView: View {
     var hasDuplicateSlots: Bool {
         let real = mapping.filter { $0 != PrinterCommand.externalSpool }
         return Set(real).count != real.count
+    }
+
+    var profileSuffix: String {
+        let machine = store.activePrinter?.machine ?? ""
+        if machine.contains("A1 mini") { return "A1M" }
+        if machine.contains("A1") { return "A1" }
+        if machine.contains("P1S") { return "P1S" }
+        if machine.contains("P1P") { return "P1P" }
+        return "X1C"
     }
 
     func apply(_ p: PrintPreset) {
@@ -366,7 +387,8 @@ struct ImportView: View {
             inspected = "\(file.path)|\(member)"
             guard !reply.plates.isEmpty else { return }
             inspection = reply
-            plate = reply.plates[0].index
+            if let queued { plate = reply.plates.contains(where: { $0.index == queued.plate }) ? queued.plate : reply.plates[0].index }
+            else { plate = reply.plates[0].index }
             arrange = reply.needsArrange
         } catch let ProxyClient.ProxyError.chooseFile(names) {
             zipNames = names
@@ -378,6 +400,8 @@ struct ImportView: View {
 
     func slice(_ url: URL) async {
         guard let proxy = store.proxy else { return }
+        let printer = store.selectedPrinter
+        let ip = store.printerIP
         done = false; job = nil; preview = nil; busy = true
         defer { busy = false }
         do {
@@ -388,7 +412,8 @@ struct ImportView: View {
                                                 infill: infill > 0 ? Int(infill) : nil,
                                                 supports: supportsOn ? supports : nil,
                                                 bedType: bedType,
-                                                colors: paintCount > 1 ? palette.prefix(paintCount).map { "#\($0)" } : nil)
+                                                colors: paintCount > 1 ? palette.prefix(paintCount).map { "#\($0)" } : nil,
+                                                machine: store.activePrinter?.machine)
             var j = try await proxy.importFile(name: painted == nil ? name : "painted.3mf", data: data,
                                                filaments: (0..<max(1, paintCount)).map { _ in filament },
                                                options: opts, title: model?.title ?? "", member: member,
@@ -397,6 +422,7 @@ struct ImportView: View {
                 try await Task.sleep(for: .seconds(2))
                 j = try await proxy.job(j.id)
             }
+            guard printer == store.selectedPrinter, ip == store.printerIP else { return }
             if j.state == "failed" { status = j.error ?? "Slicing failed"; return }
             preview = try? await proxy.jobPreview(j.id)
             job = j
@@ -413,12 +439,14 @@ struct ImportView: View {
     }
 
     func start(_ job: SliceJob) async {
-        guard let proxy = store.proxy else { return }
+        guard let proxy = store.proxy, let printer = store.selectedPrinter else { return }
+        let ip = store.printerIP, code = store.accessCode
         busy = true
         defer { busy = false }
         do {
             status = "Uploading to printer…"
-            let up = try await proxy.upload(jobId: job.id, printerIP: store.printerIP, accessCode: store.accessCode)
+            let up = try await proxy.upload(jobId: job.id, printerIP: ip, accessCode: code)
+            guard printer == store.selectedPrinter, ip == store.printerIP else { status = "Printer changed; review the file again before starting."; return }
             var record = PrintRecord(title: job.title, source: model?.provider ?? "import", sdPath: up.remoteName,
                                      md5: up.md5, thumbnail: model?.thumbnail, filaments: job.filamentInfo, plate: job.plate)
             record.preset = preset
@@ -426,6 +454,7 @@ struct ImportView: View {
                 status = store.lastError ?? "Unable to send the print request"
                 return
             }
+            if let queued { store.removeQueue(queued.id) }
             status = "Print request sent. Check the Printer tab to confirm it started."
             done = true
         } catch {

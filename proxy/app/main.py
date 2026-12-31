@@ -26,8 +26,8 @@ CAMERA_START_TIMEOUT = 20
 
 @contextlib.asynccontextmanager
 async def lifespan(_app):
-    if config.PRINTER_IP and config.PRINTER_SERIAL and config.PRINTER_CODE:
-        monitor.Monitor(config.PRINTER_IP, config.PRINTER_SERIAL, config.PRINTER_CODE).start()
+    for index, p in enumerate(config.printer_configs()):
+        monitor.Monitor(p["ip"], p["serial"], p["code"], name=p.get("name", p["serial"]), push=index == 0).start()
     yield
 
 
@@ -140,6 +140,8 @@ async def create_job(req: JobRequest):
         raise HTTPException(404, "Unknown provider")
     if len(req.colors) > 4 or req.colors and len(req.colors) != len(req.filaments) or any(not re.fullmatch(r"#[0-9a-fA-F]{6}", c) for c in req.colors):
         raise HTTPException(422, "Provide one #RRGGBB colour per filament (up to four).")
+    req.process = profiles.machine_process(req.machine, req.process)
+    req.filaments = [profiles.machine_filament(req.machine, f) for f in req.filaments]
     job = jobs.create(req.title, req.filaments)
     overrides = slicer.process_overrides(req.layer_height, req.infill, req.supports, req.walls, req.bed_type)
     jobs.start(job, req.provider, req.model_id, req.file_id, req.file_name, req.machine, req.process,
@@ -186,6 +188,14 @@ def job_preview(job_id: str):
     if png is None:
         raise HTTPException(404, "No preview")
     return Response(png, media_type="image/png")
+
+
+@app.get("/api/jobs/{job_id}/toolpath", dependencies=[Depends(auth)])
+def job_toolpath(job_id: str, layer: int = Query(0, ge=0, le=10000)):
+    job = _get(job_id)
+    if job.state != "done" or not job.result: raise HTTPException(409, "Job not finished")
+    try: return threemf.toolpath(job.result, job.plate, layer)
+    except ValueError as e: raise HTTPException(422, str(e)) from e
 
 
 class UploadRequest(BaseModel):
@@ -369,6 +379,8 @@ async def import_job(request: Request, filename: str, title: str = "", machine: 
     """Slice a file the user already has (e.g. downloaded from MakerWorld); the raw file is the request body."""
     filename, body = await _model_upload(request, filename, member)
     fl = [f for f in filaments.split(",") if f]
+    process = profiles.machine_process(machine, process)
+    fl = [profiles.machine_filament(machine, f) for f in fl]
     job = jobs.create(title or Path(filename).stem, fl)
     job.dir.mkdir(parents=True, exist_ok=True)
     src = job.dir / jobs._safe(filename)

@@ -22,13 +22,39 @@ struct DashboardView: View {
             ScrollView {
                 VStack(spacing: 16) {
                     if !store.connected { connectionBanner }
+                    if store.printers.count > 1 {
+                        Card(title: "Printers", icon: "printer.fill") {
+                            ForEach(store.printers) { p in
+                                Button { store.select(p) } label: {
+                                    HStack {
+                                        Text(p.display)
+                                        Spacer()
+                                        Text(store.snapshots[p.id]?.status.gcodeState ?? "Offline").font(.caption)
+                                        if p.id == store.selectedPrinter { Image(systemName: "checkmark") }
+                                    }
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }
                     jobCard
                     if let hint = store.status.recoveryHint, store.status.isPaused || store.status.gcodeState == "FAILED" {
                         Card(title: "What to check", icon: "exclamationmark.triangle") {
                             Text(hint).font(.subheadline)
-                            if let record = store.library.history.first(where: { ($0.title == s.jobName || s.jobName.isEmpty) && $0.state == .failed }) {
+                            if let record = store.history.first(where: { ($0.title == s.jobName || s.jobName.isEmpty) && $0.state == .failed }) {
                                 Button("Review filament usage") { usage = record }.buttonStyle(.bordered)
                                 Button("Retry with saved settings") { retry = record }.buttonStyle(.borderedProminent)
+                            }
+                            if s.isPaused && s.stage == 6 {
+                                Card(title: "Filament runout", icon: "exclamationmark.triangle") {
+                                    let alternatives = Runout.alternatives(s.activeTray, status: s)
+                                    if alternatives.isEmpty { Text("No matching loaded AMS slot found. Inspect the spool and filament path before resuming.") }
+                                    ForEach(alternatives) { tray in
+                                        Text("AMS \(tray.amsId + 1) · slot \(tray.trayId + 1): \(tray.type) \(tray.colorHex) \(tray.remain >= 0 ? "(\(tray.remain)%)" : "")")
+                                            .font(.footnote)
+                                    }
+                                    Text("LANtern does not change the running job’s filament mapping automatically. Check the printer’s refill prompt before resuming.")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
                             }
                         }
                     }
@@ -52,7 +78,7 @@ struct DashboardView: View {
             .sheet(isPresented: $skipping) { SkipObjectsSheet() }
             .sheet(item: $retry) { ReprintSheet(record: $0) }
             .sheet(item: $usage) { UsageSheet(record: $0) }
-            .task { if !store.connected { store.connect() } }
+            .task { if !store.connected { store.connect() }; store.connectAll() }
             .confirmationDialog("Stop this print?", isPresented: $confirmStop, titleVisibility: .visible) {
                 Button("Stop print", role: .destructive) { store.send(PrinterCommand.stop()) }
             }

@@ -189,10 +189,11 @@ public struct ProxyClient: Sendable {
         public var walls: Int?
         public var bedType: String?
         public var colors: [String]?
+        public var machine: String?
         public init(layerHeight: Double? = nil, infill: Int? = nil, supports: Bool? = nil, walls: Int? = nil,
-                    bedType: String? = nil, colors: [String]? = nil) {
+                    bedType: String? = nil, colors: [String]? = nil, machine: String? = nil) {
             self.layerHeight = layerHeight; self.infill = infill; self.supports = supports; self.walls = walls
-            self.bedType = bedType; self.colors = colors
+            self.bedType = bedType; self.colors = colors; self.machine = machine
         }
     }
 
@@ -205,6 +206,7 @@ public struct ProxyClient: Sendable {
         let walls: Int?
         let bed_type: String?
         let colors: [String]?
+        let machine: String?
     }
 
     public func createJob(model: ModelSummary, file: ModelFile, filaments: [String],
@@ -213,7 +215,7 @@ public struct ProxyClient: Sendable {
                            file_name: file.name, title: model.title, filaments: filaments,
                            layer_height: options.layerHeight, infill: options.infill,
                            supports: options.supports, walls: options.walls,
-                           bed_type: options.bedType, colors: options.colors)
+                           bed_type: options.bedType, colors: options.colors, machine: options.machine ?? "Bambu Lab X1 Carbon 0.4 nozzle")
         return try JSONDecoder().decode(SliceJob.self, from: try await request("api/jobs", method: "POST", body: body))
     }
 
@@ -229,6 +231,7 @@ public struct ProxyClient: Sendable {
         if let v = options.walls { q.append(.init(name: "walls", value: String(v))) }
         if let v = options.bedType { q.append(.init(name: "bed_type", value: v)) }
         if let colors = options.colors { q.append(.init(name: "colors", value: colors.joined(separator: ","))) }
+        if let machine = options.machine { q.append(.init(name: "machine", value: machine)) }
         if !title.isEmpty { q.append(.init(name: "title", value: title)) }
         if !member.isEmpty { q.append(.init(name: "member", value: member)) }
         if plate != 1 { q.append(.init(name: "plate", value: String(plate))) }
@@ -334,6 +337,27 @@ public struct ProxyClient: Sendable {
     /// Render of a sliced job's plate, as PNG.
     public func jobPreview(_ id: String) async throws -> Data { try await request("api/jobs/\(id)/preview") }
     public func jobResult(_ id: String) async throws -> Data { try await request("api/jobs/\(id)/result") }
+
+    public struct Toolpath: Decodable, Sendable {
+        public let layer: Int
+        public let layers: Int
+        public let heights: [Double]
+        public let segments: [[ToolValue]]
+        public enum ToolValue: Decodable, Sendable {
+            case number(Double), text(String)
+            public init(from decoder: Decoder) throws {
+                let c = try decoder.singleValueContainer()
+                if let value = try? c.decode(Double.self) { self = .number(value) } else { self = .text(try c.decode(String.self)) }
+            }
+            public var n: Double { if case .number(let v) = self { return v }; return 0 }
+            public var s: String { if case .text(let v) = self { return v }; return "" }
+        }
+    }
+
+    public func toolpath(_ id: String, layer: Int) async throws -> Toolpath {
+        try JSONDecoder().decode(Toolpath.self, from: try await request("api/jobs/\(id)/toolpath",
+                                                                       query: [.init(name: "layer", value: String(layer))]))
+    }
 
     static func zipChoices(_ body: String) -> [String]? {
         struct Reply: Decodable { struct Detail: Decodable { let choose: [String] }; let detail: Detail }

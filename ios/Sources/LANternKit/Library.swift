@@ -22,10 +22,12 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
     public var usageOverride: [Double]?
     public var preset: PrintPreset?
     public var mapping: [Int]?
+    public var printerID: UUID?
+    public var cost: Double?
 
     enum CodingKeys: String, CodingKey {
         case id, date, title, source, sdPath, md5, thumbnail, filaments, plate, state, started, ended, progress, reason
-        case sequenceID, spoolIDs, deductedGrams, usageOverride, preset, mapping
+        case sequenceID, spoolIDs, deductedGrams, usageOverride, preset, mapping, printerID, cost
     }
 
     public init(from decoder: Decoder) throws {
@@ -43,6 +45,8 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
         deductedGrams = try c.decodeIfPresent([Double].self, forKey: .deductedGrams) ?? []
         usageOverride = try c.decodeIfPresent([Double].self, forKey: .usageOverride)
         preset = try c.decodeIfPresent(PrintPreset.self, forKey: .preset); mapping = try c.decodeIfPresent([Int].self, forKey: .mapping)
+        printerID = try c.decodeIfPresent(UUID.self, forKey: .printerID)
+        cost = try c.decodeIfPresent(Double.self, forKey: .cost)
     }
 
     public init(date: Date = Date(), title: String, source: String, sdPath: String, md5: String,
@@ -169,6 +173,7 @@ public struct Spool: Codable, Identifiable, Hashable, Sendable {
     public var totalGrams: Double
     public var remainingGrams: Double
     public var slot: Int?              // global AMS slot it is loaded in, if any
+    public var printerID: UUID?              // global AMS slot it is loaded in, if any
 
     public init(name: String, material: String, colorHex: String, totalGrams: Double = 1000,
                 remainingGrams: Double? = nil, slot: Int? = nil) {

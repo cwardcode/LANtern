@@ -5,7 +5,7 @@ import SwiftUI
 struct FilesView: View {
     @EnvironmentObject var store: AppStore
 
-    enum Section: String, CaseIterable { case history = "History", sd = "SD card", importFile = "Import", compare = "Compare" }
+    enum Section: String, CaseIterable { case history = "History", sd = "SD card", importFile = "Import", compare = "Compare", queue = "Queue", library = "Library" }
     @State private var section = Section.history
 
     var body: some View {
@@ -14,12 +14,14 @@ struct FilesView: View {
                 Picker("Section", selection: $section) {
                     ForEach(Section.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                .pickerStyle(.segmented).padding()
+                .pickerStyle(.menu).padding()
                 switch section {
                 case .history: HistoryView()
                 case .sd: FolderView(path: "/", title: "Files")
                 case .importFile: ImportView()
                 case .compare: CompareView()
+                case .queue: QueueView()
+                case .library: LocalLibraryView()
                 }
             }
             .navigationTitle("Files")

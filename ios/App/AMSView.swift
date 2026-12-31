@@ -45,6 +45,14 @@ struct AMSView: View {
                         }
                     }
                     InventoryCard()
+                    if let active = store.status.ams.flatMap(\.trays).first(where: { $0.id == store.status.activeTray }),
+                       active.remain >= 0 && active.remain <= 15 {
+                        Card(title: "Low filament", icon: "exclamationmark.triangle") {
+                            let alternatives = Runout.alternatives(active.id, status: store.status)
+                            Text(alternatives.isEmpty ? "No compatible loaded backup found." : "Compatible backups: \(alternatives.map { "AMS \($0.amsId + 1) slot \($0.trayId + 1)" }.joined(separator: ", "))")
+                                .font(.footnote)
+                        }
+                    }
                     Button { store.send(PrinterCommand.unloadFilament()) } label: {
                         Label("Unload filament", systemImage: "arrow.up.to.line").frame(maxWidth: .infinity)
                     }

@@ -1,4 +1,5 @@
 import SwiftUI
+import LANternKit
 
 struct SettingsView: View {
     @EnvironmentObject var store: AppStore
@@ -8,6 +9,24 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("Printers") {
+                    Picker("Active printer", selection: Binding(get: { store.selectedPrinter ?? store.printers.first?.id },
+                                                               set: { if let id = $0, let p = store.printers.first(where: { $0.id == id }) { store.select(p) } })) {
+                        ForEach(store.printers) { p in Text(p.display).tag(Optional(p.id)) }
+                    }
+                    ForEach(store.printers) { p in
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(p.display); Text(p.ip.isEmpty ? "Not configured" : p.ip).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if store.snapshots[p.id]?.connected == true { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+                            Button("Select") { store.select(p) }.buttonStyle(.bordered)
+                        }
+                    }
+                    .onDelete { offsets in for i in offsets { store.removePrinter(store.printers[i].id) } }
+                    Button("Add printer") { store.addPrinter(PrinterProfile(name: "Printer \(store.printers.count + 1)")) }
+                }
                 Section {
                     HStack {
                         Image(systemName: store.connected ? "checkmark.circle.fill" : "circle.dashed")
@@ -16,6 +35,13 @@ struct SettingsView: View {
                     }
                 }
                 Section {
+                    if let id = store.selectedPrinter, let i = store.printers.firstIndex(where: { $0.id == id }) {
+                        TextField("Printer name", text: $store.printers[i].name)
+                            .onSubmit { store.persistFleet() }
+                        Picker("Machine profile", selection: $store.printers[i].machine) {
+                            ForEach(["Bambu Lab X1 Carbon 0.4 nozzle", "Bambu Lab P1S 0.4 nozzle", "Bambu Lab P1P 0.4 nozzle", "Bambu Lab A1 0.4 nozzle", "Bambu Lab A1 mini 0.4 nozzle"], id: \.self) { Text($0).tag($0) }
+                        }
+                    }
                     TextField("IP address", text: $store.printerIP).keyboardType(.decimalPad)
                     SecureField("Access code", text: $store.accessCode)
                     TextField("Serial number (auto-detected)", text: $store.serial).textInputAutocapitalization(.characters)
@@ -36,6 +62,13 @@ struct SettingsView: View {
                 } header: { Text("Slicing proxy") } footer: {
                     Text("The LANtern Docker service on your home server.")
                 }
+                Section("Costs") {
+                    Stepper("Filament: \(store.costs.filamentPerKg, specifier: "%.2f") per kg", value: $store.costs.filamentPerKg, in: 0...200, step: 1)
+                    Stepper("Electricity: \(store.costs.electricityPerKWh, specifier: "%.2f") per kWh", value: $store.costs.electricityPerKWh, in: 0...10, step: 0.05)
+                    Stepper("Printer: \(Int(store.costs.watts)) W", value: $store.costs.watts, in: 0...2000, step: 10)
+                    Button("Save costs") { store.saveCosts() }
+                }
+                Section("Printer care") { NavigationLink("Maintenance reminders") { MaintenanceView() } }
                 Section {
                     Toggle("Show adult (NSFW) models", isOn: $store.showNSFW)
                 } header: { Text("Models") } footer: {
