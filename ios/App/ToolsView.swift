@@ -10,6 +10,8 @@ struct ToolsView: View {
     @State private var calibration: PrinterCommand.Calibration = [.bedLeveling]
     @State private var gcode = ""
     @State private var confirmCalibrate = false
+    @State private var confirmGcode = false
+    @AppStorage("gcodeMacros") private var macros = ""
 
     private var toolsAvailable: Bool {
         store.connected && store.hasPrinterStatus && ["IDLE", "FINISH"].contains(store.status.gcodeState)
@@ -39,7 +41,8 @@ struct ToolsView: View {
                         Spacer()
                         Button("Retract") { store.send(PrinterCommand.extrude(mm: -extrudeMM)) }
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.bordered).disabled(store.status.nozzle < 170)
+                    if store.status.nozzle < 170 { Text("Heat the nozzle to at least 170°C before extrusion.").font(.caption).foregroundStyle(.orange) }
                 }
                 Section("Calibration") {
                     toggle("Bed leveling", .bedLeveling)
@@ -51,8 +54,10 @@ struct ToolsView: View {
                     TextField("e.g. M106 P1 S255", text: $gcode, axis: .vertical)
                         .textInputAutocapitalization(.characters).autocorrectionDisabled()
                         .font(.body.monospaced())
-                    Button("Send") { store.send(PrinterCommand.gcode(gcode + "\n")); gcode = "" }
+                    Button("Send") { confirmGcode = true }
                         .disabled(gcode.trimmingCharacters(in: .whitespaces).isEmpty)
+                    TextField("Saved macro", text: $macros, axis: .vertical).font(.caption.monospaced())
+                    Button("Use saved macro") { gcode = macros }.disabled(macros.isEmpty)
                 }
             }
             .disabled(!toolsAvailable)
@@ -61,6 +66,9 @@ struct ToolsView: View {
             .confirmationDialog("Run calibration? The printer will move and heat.", isPresented: $confirmCalibrate,
                                 titleVisibility: .visible) {
                 Button("Run") { store.send(PrinterCommand.calibrate(calibration)) }
+            }
+            .confirmationDialog("Send G-code to \(store.activePrinter?.display ?? "printer")? It may move or heat the printer.", isPresented: $confirmGcode, titleVisibility: .visible) {
+                Button("Send") { store.send(PrinterCommand.gcode(gcode)); gcode = "" }
             }
             .safeAreaInset(edge: .bottom) {
                 if !toolsAvailable {

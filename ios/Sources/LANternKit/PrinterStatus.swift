@@ -66,6 +66,10 @@ public struct PrinterStatus: Equatable, Sendable {
     public var homeFlag: Int?
     public var amsReadOnStartup: Bool?
     public var amsReadOnInsert: Bool?
+    public var firmware = ""
+    public var amsVersion = ""
+    public var amsTypes: [Int] = []
+    public var firmwareVersion = ""
 
     public var autoRecovery: Bool? { flag(0x10) }
     public var amsRemainEstimate: Bool? { flag(0x80) }
@@ -124,6 +128,10 @@ public struct PrinterStatus: Equatable, Sendable {
         commandReason = p["reason"] as? String ?? p["msg"] as? String
         if let v = Self.int(p["print_error"]) { printError = v }
         if let v = p["gcode_state"] as? String { gcodeState = v }
+        if let v = p["version"] as? String { firmware = v }
+        if let v = p["firmware"] as? String { firmware = v }
+        if let v = p["module"] as? [String: Any], let ota = v["ota"] as? [String: Any],
+           let version = ota["version"] as? String { firmwareVersion = version }
         if let v = Self.int(p["mc_percent"]) { percent = v }
         if let v = Self.int(p["mc_remaining_time"]) { remainingMinutes = v }
         if let v = Self.int(p["layer_num"]) { layer = v }
@@ -169,6 +177,10 @@ public struct PrinterStatus: Equatable, Sendable {
             }
         }
         if let amsRoot = p["ams"] as? [String: Any] {
+            if let v = amsRoot["version"] as? String { amsVersion = v }
+            if let units = amsRoot["ams"] as? [[String: Any]] {
+                amsTypes = units.compactMap { Self.int($0["id"]) }
+            }
             if let v = Self.int(amsRoot["tray_now"]) { activeTray = v }
             if let v = amsRoot["power_on_flag"] as? Bool { amsReadOnStartup = v }
             if let v = amsRoot["insert_flag"] as? Bool { amsReadOnInsert = v }

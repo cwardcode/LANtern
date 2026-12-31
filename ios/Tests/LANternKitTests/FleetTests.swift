@@ -54,4 +54,11 @@ final class FleetTests: XCTestCase {
         XCTAssertTrue(MappingSafety.blocking(MappingSafety.issues([use], mapping: [2], status: status)))
         XCTAssertFalse(MappingSafety.blocking(MappingSafety.issues([use], mapping: [254], status: status)))
     }
+
+    func testPrinterFirmwareStatus() {
+        var s = PrinterStatus()
+        s.apply(report: ["print": ["version": "01.12.01.00", "ams": ["version": "02.00", "ams": [["id": "128"]]]]])
+        XCTAssertEqual(s.firmware, "01.12.01.00")
+        XCTAssertEqual(s.amsTypes, [128])
+    }
 }

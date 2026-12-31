@@ -88,6 +88,8 @@ struct CameraCard: View {
     @StateObject private var stream = CameraStream()
     @State private var live = false
     @State private var fullscreen = false
+    @State private var sharing = false
+    @State private var snapshot: URL?
 
     var url: URL? { store.proxy?.cameraURL(printerIP: store.printerIP, accessCode: store.accessCode) }
 
@@ -112,6 +114,12 @@ struct CameraCard: View {
             if live {
                 HStack {
                     Button("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") { fullscreen = true }
+                    Button("Snapshot", systemImage: "camera") {
+                        if let data = stream.image?.jpegData(compressionQuality: 0.9) {
+                            let url = FileManager.default.temporaryDirectory.appendingPathComponent("LANtern-\(UUID().uuidString).jpg")
+                            do { try data.write(to: url); snapshot = url; sharing = true } catch { }
+                        }
+                    }.disabled(stream.image == nil)
                     Spacer()
                     if stream.error != nil { Button("Retry", systemImage: "arrow.clockwise", action: play) }
                     Button("Stop", systemImage: "stop.circle") { live = false; stream.stop() }
@@ -130,6 +138,9 @@ struct CameraCard: View {
                 CameraFrame(stream: stream).frame(maxWidth: .infinity, maxHeight: .infinity)
                 Button { fullscreen = false } label: {
                     Image(systemName: "xmark.circle.fill").font(.title).foregroundStyle(.white).padding()
+                }
+                .sheet(isPresented: $sharing) {
+                    if let snapshot { ShareSheet(items: [snapshot]) }
                 }
             }
         }

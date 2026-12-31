@@ -3,10 +3,11 @@ import json
 import struct
 import zipfile
 import xml.etree.ElementTree as ET
+import pytest
 
 from fastapi.testclient import TestClient
 
-from app import config, jobs, mesh, profiles, slicer, threemf
+from app import config, jobs, mesh, printer_ftp, profiles, slicer, threemf
 from app.main import app
 
 
@@ -102,7 +103,7 @@ def test_toolpath_layers_travel_and_extrusion(tmp_path):
     a = threemf.toolpath(p, 1, 0)
     b = threemf.toolpath(p, 1, 1)
     assert a["layers"] == 2 and a["heights"] == [0.2, 0.4]
-    assert a["segments"][-1][-1] == "other" and b["segments"][-1][-1] == "travel"
+    assert a["segments"][-1][5] == "other" and b["segments"][-1][5] == "travel"
 
 
 def test_printer_config_and_machine_profile(monkeypatch):
@@ -115,3 +116,32 @@ def test_printer_config_and_machine_profile(monkeypatch):
                                                    ("filament", "Bambu PLA Basic @BBL P1S 0.4 nozzle"): None})
     assert profiles.machine_process("Bambu Lab P1S 0.4 nozzle", config.DEFAULT_PROCESS) == "0.20mm Standard @BBL P1P"
     assert profiles.machine_filament("Bambu Lab P1S 0.4 nozzle", "Bambu PLA Basic @BBL X1C") == "Bambu PLA Basic @BBL P1S 0.4 nozzle"
+
+
+def test_printer_paths_and_manage(tmp_path, monkeypatch):
+    assert printer_ftp.safe_path("/timelapse/a.mp4") == "/timelapse/a.mp4"
+    for bad in ("../a", "/a/../b", "/a\nb"):
+        with pytest.raises(ValueError): printer_ftp.safe_path(bad)
+    calls = []
+    class FTP:
+        def mkd(self, p): calls.append(("mkdir", p))
+        def rename(self, a, b): calls.append(("rename", a, b))
+        def delete(self, p): calls.append(("delete", p))
+        def quit(self): pass
+    monkeypatch.setattr(printer_ftp, "_open", lambda *_: FTP())
+    printer_ftp.manage("x", "y", "mkdir", "/", "new")
+    printer_ftp.manage("x", "y", "rename", "/old.3mf", "new.3mf")
+    printer_ftp.manage("x", "y", "delete", "/new.3mf")
+    assert calls == [("mkdir", "/new"), ("rename", "/old.3mf", "/new.3mf"), ("delete", "/new.3mf")]
+    with pytest.raises(ValueError): printer_ftp.manage("x", "y", "delete", "/")
+
+
+def test_transform_geometry_and_advanced_options():
+    source = stl()
+    transformed = mesh.transform(source, "a.stl", {"1": {"x": 10, "scale": 2}})
+    with zipfile.ZipFile(io.BytesIO(transformed)) as z:
+        root = ET.fromstring(z.read(mesh.MODEL))
+        assert float(root.findall(".//{*}vertex")[0].get("x")) == 10
+    assert slicer.advanced_overrides({"wall_loops": 3, "infill_pattern": "gyroid"}) == {"wall_loops": "3", "infill_pattern": "gyroid"}
+    with pytest.raises(ValueError): slicer.advanced_overrides({"wall_loops": 100})
+    with pytest.raises(ValueError): slicer.advanced_overrides({"bad": "1"})

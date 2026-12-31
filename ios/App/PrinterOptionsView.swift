@@ -33,6 +33,10 @@ struct PrinterOptionsView: View {
                 ams("Estimate remaining filament", s.amsRemainEstimate) { (nil, nil, $0) }
             }
             Section("Printer") {
+                if !s.firmware.isEmpty { LabeledContent("Firmware", value: s.firmware) }
+                if !s.firmwareVersion.isEmpty { LabeledContent("Firmware version", value: s.firmwareVersion) }
+                if !s.amsVersion.isEmpty { LabeledContent("AMS firmware", value: s.amsVersion) }
+                if !s.amsTypes.isEmpty { LabeledContent("AMS unit IDs", value: s.amsTypes.map(String.init).joined(separator: ", ")) }
                 if !s.nozzleDiameter.isEmpty { LabeledContent("Nozzle", value: "\(s.nozzleDiameter) mm \(s.nozzleType)") }
                 if !s.wifiSignal.isEmpty { LabeledContent("Wi-Fi signal", value: s.wifiSignal) }
                 if let sd = s.sdCard { LabeledContent("SD card", value: sd ? "Inserted" : "Missing") }

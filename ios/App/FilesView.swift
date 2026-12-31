@@ -1,5 +1,6 @@
 import LANternKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Browse the printer's storage (SD card) over the proxy's FTPS bridge.
 struct FilesView: View {
@@ -44,22 +45,61 @@ private struct FolderView: View {
     @State private var error: String?
     @State private var video: URL?
     @State private var reprint: PrintRecord?
+    @State private var deleting: ProxyClient.PrinterFile?
+    @State private var renaming: ProxyClient.PrinterFile?
+    @State private var name = ""
+    @State private var folder = false
+    @State private var search = ""
+    @State private var exporting: Data?
+    @State private var exportName = ""
+    @State private var picking = false
 
     var body: some View {
         List {
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
             }
-            ForEach(items) { f in
+            ForEach(items.filter { search.isEmpty || fmatch(f: $0) }) { f in
                 if f.isDir {
                     NavigationLink(destination: FolderView(path: join(f.name), title: f.name)) {
                         Label(f.name, systemImage: "folder.fill")
                     }
                 } else {
                     Button { open(f) } label: { row(f) }.buttonStyle(.plain)
+                        .swipeActions {
+                            Button("Rename") { name = f.name; renaming = f }
+                            Button("Delete", role: .destructive) { deleting = f }
+                        }
+                        .contextMenu {
+                            Button("Download") { Task { await download(f) } }
+                            Button("Rename") { name = f.name; renaming = f }
+                            Button("Delete", role: .destructive) { deleting = f }
+                        }
                 }
             }
         }
+        .searchable(text: $search)
+        .toolbar { ToolbarItem(placement: .topBarTrailing) {
+            Menu("Manage") { Button("New folder") { name = ""; folder = true }; Button("Upload file") { picking = true } }
+        } }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.data], allowsMultipleSelection: false) { result in
+            if case .success(let urls) = result, let url = urls.first { Task { await upload(url) } }
+        }
+        .alert("Delete \(deleting?.name ?? "")?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
+            Button("Delete", role: .destructive) { if let f = deleting { Task { await manage("delete", join(f.name), "") } }; deleting = nil }
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("Name", isPresented: Binding(get: { renaming != nil || folder }, set: { if !$0 { renaming = nil; folder = false } })) {
+            TextField("Name", text: $name)
+            Button("Save") {
+                if let f = renaming { Task { await manage("rename", join(f.name), name) } }
+                else { Task { await manage("mkdir", path, name) } }
+                renaming = nil; folder = false
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .fileExporter(isPresented: Binding(get: { exporting != nil }, set: { if !$0 { exporting = nil } }),
+                      document: exporting.map { BackupFile(data: $0) }, contentType: .data, defaultFilename: exportName) { _ in }
         .sheet(item: $video) { VideoSheet(url: $0) }
         .sheet(item: $reprint) { ReprintSheet(record: $0) }
         .overlay {
@@ -93,6 +133,34 @@ private struct FolderView: View {
     }
 
     func join(_ name: String) -> String { (path == "/" ? "" : path) + "/" + name }
+
+    func fmatch(f: ProxyClient.PrinterFile) -> Bool { f.name.localizedCaseInsensitiveContains(search) }
+
+    func manage(_ action: String, _ path: String, _ name: String) async {
+        guard let proxy = store.proxy else { return }
+        do {
+            try await proxy.manage(printerIP: store.printerIP, accessCode: store.accessCode, action: action, path: path, name: name)
+            await load()
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func download(_ f: ProxyClient.PrinterFile) async {
+        guard let proxy = store.proxy else { return }
+        do {
+            exportName = f.name
+            exporting = try await proxy.download(printerIP: store.printerIP, accessCode: store.accessCode, path: join(f.name))
+        } catch { self.error = error.localizedDescription }
+    }
+
+    func upload(_ url: URL) async {
+        guard let proxy = store.proxy else { return }
+        let scoped = url.startAccessingSecurityScopedResource(); defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            try await proxy.uploadFile(printerIP: store.printerIP, accessCode: store.accessCode, path: path,
+                                       name: url.lastPathComponent, data: Data(contentsOf: url))
+            await load()
+        } catch { self.error = error.localizedDescription }
+    }
 
     func icon(_ n: String) -> String {
         let l = n.lowercased()

@@ -390,6 +390,7 @@ final class AppStore: ObservableObject {
         var record = record
         if record.state != nil { record.retry() }
         record.printerID = selectedPrinter
+        record.uploadConfirmed = true
         record.state = .submitted
         record.sequenceID = String(Int.random(in: 100000...999999))
         record.mapping = mapping

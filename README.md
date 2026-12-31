@@ -36,6 +36,8 @@ iPhone app ──MQTT/TLS :8883──▶ printer          status, controls, AMS,
 | Local library | Save model files on the phone, search names/tags, add notes and open files for slicing |
 | Maintenance | Per-printer reminders for plate cleaning, nozzle replacement and other tasks; record completion dates |
 | Reliability | Read-only diagnostics with copyable redacted output; backup/restore for settings and local models; per-printer Live Activity push; AMS mapping checks and a manual queue handoff checklist |
+| File management | SD card search, download to Files, upload, rename, delete with confirmation, and create folders; destructive actions are explicit |
+| Editing and inspection | Basic mesh move, scale, rotate and duplicate; advanced slicing options; toolpath move speed and type; camera snapshots and sharing; G-code macros with confirmation |
 
 ## Step-by-step setup
 
@@ -254,6 +256,8 @@ Settings tab:
 
 **Print handoff:** In Files → Queue, open a job and confirm the bed is clear, correct plate installed, filament checked and printer selected before reviewing the file. The queue still never starts automatically. Before starting a sliced job, incompatible, empty, missing or zero-percent mapped AMS slots are flagged and block sending; an unreported external spool is a warning to verify manually.
 
+**Files and editing:** Files → SD card → Manage uploads a file or makes a folder. Swipe a row to rename or delete, or use its context menu to download it. Downloads are saved through the iOS file picker. In Import, Transform / duplicate moves, scales, rotates or duplicates an object; Advanced slicing exposes infill pattern, seam position, walls, top/bottom layers and skirts. Camera → Snapshot saves/shares a still. The G-code console supports a saved macro and asks before sending; extrusion is disabled below 170°C. These are not substitutes for a full desktop slicer or physical safety checks.
+
 ### 4. Print a model
 Models → pick a model → **Download from website** → tap the site's download button → choose material and
 build plate → **Slice** → check the filament assignments → **Start print**. Models that are already sliced `.gcode.3mf` skip slicing.
@@ -324,6 +328,7 @@ The SwiftUI app target only builds on macOS/Xcode. Layout: `proxy/app` (FastAPI,
 - Skipping objects is built on the community-documented `skip_objects` command; object listing is verified, the command itself has **not** been tried on the printer.
 - Inventory deduction is a slicer-based estimate scaled by confirmed progress; it cannot measure actual extrusion. Correct failed/stopped usage in History.
 - Multi-printer routing and profile selection are implemented; only the X1C was available for hardware verification. The queue never starts a job automatically. Extra printers sharing one proxy can register separate Live Activity tokens by serial; each printer must be opened on the phone so it can register, and Apple delivery for a second physical printer has not been verified.
+- Hardware-dependent calibration, AMS drying and firmware operations remain gated: firmware is displayed when reported, but LANtern does not implement firmware flashing or unverified AMS-HT/AMS 2 Pro controls. Marketplace account/cloud features and camera-based failure detection are not added.
 
 ### Hardware acceptance checklist
 With the printer supervised, bed clear, and no active job: enable LAN-only mode and Developer Mode;

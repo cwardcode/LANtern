@@ -95,3 +95,32 @@ def process_overrides(layer_height: float | None = None, infill: int | None = No
     if walls:
         o["wall_loops"] = str(walls)
     return o
+
+
+ADVANCED = {
+    "infill_pattern": {"grid", "gyroid", "cubic", "triangles", "lightning", "honeycomb", "rectilinear", "concentric"},
+    "seam_position": {"aligned", "nearest", "back", "random"},
+    "brim_type": {"no_brim", "outer_only", "inner_only", "outer_and_inner", "auto_brim"},
+    "wall_loops": (1, 20), "top_shell_layers": (0, 20), "bottom_shell_layers": (0, 20),
+    "nozzle_temperature": (150, 350), "nozzle_temperature_initial_layer": (150, 350),
+    "bed_temperature": (0, 120), "bed_temperature_initial_layer": (0, 120),
+    "outer_wall_speed": (1, 500), "initial_layer_speed": (1, 200),
+    "brim_width": (0, 30), "skirt_loops": (0, 10), "fuzzy_skin": {"0", "1"},
+}
+
+
+def advanced_overrides(values: dict) -> dict:
+    if not isinstance(values, dict): raise ValueError("Advanced settings must be an object.")
+    out = {}
+    for k, v in values.items():
+        if k not in ADVANCED: raise ValueError(f"Unsupported setting: {k}")
+        rule = ADVANCED[k]
+        if isinstance(rule, set):
+            if str(v) not in rule: raise ValueError(f"Invalid value for {k}")
+            out[k] = str(v)
+        elif isinstance(rule, tuple):
+            try: n = float(v)
+            except (ValueError, TypeError): raise ValueError(f"Invalid value for {k}")
+            if not rule[0] <= n <= rule[1]: raise ValueError(f"{k} must be {rule[0]}–{rule[1]}")
+            out[k] = str(int(n)) if n.is_integer() else str(n)
+    return out

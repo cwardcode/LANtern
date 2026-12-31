@@ -10,6 +10,7 @@ struct ToolpathView: View {
     @State private var selected = -1
     @State private var error: String?
     @State private var busy = false
+    @State private var detail = ""
 
     var body: some View {
         VStack(spacing: 12) {
@@ -37,7 +38,19 @@ struct ToolpathView: View {
                             context.stroke(path, with: .color(color), lineWidth: type == "travel" ? 0.6 : 1.2)
                         }
                     }
+                    .gesture(DragGesture(minimumDistance: 0).onEnded { v in
+                        let scale = min(geo.size.width, geo.size.height) / 256
+                        let xoff = (geo.size.width - 256 * scale) / 2, yoff = (geo.size.height - 256 * scale) / 2
+                        let x = (v.location.x - xoff) / scale, y = 256 - (v.location.y - yoff) / scale
+                        if let nearest = tool.segments.filter({ $0.count >= 6 }).min(by: {
+                            hypot(($0[0].n + $0[2].n) / 2 - x, ($0[1].n + $0[3].n) / 2 - y) <
+                            hypot(($1[0].n + $1[2].n) / 2 - x, ($1[1].n + $1[3].n) / 2 - y)
+                        }) {
+                            detail = "\(nearest[5].s) · filament \(Int(nearest[4].n) + 1) · \(nearest.count > 6 ? Int(nearest[6].n) : 0) mm/min"
+                        }
+                    })
                 }.background(Color.black.opacity(0.07)).clipShape(RoundedRectangle(cornerRadius: 12))
+                if !detail.isEmpty { Text(detail).font(.caption) }
                 Text("Extrusion is coloured by filament; gray lines are travel. This is not a collision check.")
                     .font(.caption).foregroundStyle(.secondary)
             } else if busy { ProgressView("Loading toolpath…") }

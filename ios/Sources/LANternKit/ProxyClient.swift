@@ -170,6 +170,28 @@ public struct ProxyClient: Sendable {
 
     struct PrinterBody: Encodable { let printer_ip, access_code: String }
 
+    public func manage(printerIP: String, accessCode: String, action: String, path: String, name: String = "") async throws {
+        struct Body: Encodable { let printer_ip, access_code, action, path, name: String }
+        _ = try await request("api/printer/manage", method: "POST",
+                              body: Body(printer_ip: printerIP, access_code: accessCode, action: action, path: path, name: name))
+    }
+
+    public func download(printerIP: String, accessCode: String, path: String) async throws -> Data {
+        var c = URLComponents(url: baseURL.appendingPathComponent("api/printer/download"), resolvingAgainstBaseURL: false)!
+        c.queryItems = [.init(name: "ip", value: printerIP), .init(name: "code", value: accessCode),
+                        .init(name: "path", value: path)]
+        if !token.isEmpty { c.queryItems?.append(.init(name: "token", value: token)) }
+        let (data, response) = try await URLSession.shared.data(from: c.url!)
+        if let http = response as? HTTPURLResponse, http.statusCode >= 400 { throw ProxyError.http(http.statusCode, String(data: data, encoding: .utf8) ?? "") }
+        return data
+    }
+
+    public func uploadFile(printerIP: String, accessCode: String, path: String, name: String, data: Data) async throws {
+        _ = try await request("api/printer/upload", query: [.init(name: "ip", value: printerIP), .init(name: "code", value: accessCode),
+                                                             .init(name: "path", value: path), .init(name: "filename", value: name)],
+                              method: "POST", rawBody: data)
+    }
+
     public func printerFiles(printerIP: String, accessCode: String, path: String = "/") async throws -> [PrinterFile] {
         let d = try await request("api/printer/files", query: [.init(name: "path", value: path)], method: "POST",
                                   body: PrinterBody(printer_ip: printerIP, access_code: accessCode))
@@ -216,10 +238,11 @@ public struct ProxyClient: Sendable {
         public var bedType: String?
         public var colors: [String]?
         public var machine: String?
+        public var advanced: [String: String]?
         public init(layerHeight: Double? = nil, infill: Int? = nil, supports: Bool? = nil, walls: Int? = nil,
-                    bedType: String? = nil, colors: [String]? = nil, machine: String? = nil) {
+                    bedType: String? = nil, colors: [String]? = nil, machine: String? = nil, advanced: [String: String]? = nil) {
             self.layerHeight = layerHeight; self.infill = infill; self.supports = supports; self.walls = walls
-            self.bedType = bedType; self.colors = colors; self.machine = machine
+            self.bedType = bedType; self.colors = colors; self.machine = machine; self.advanced = advanced
         }
     }
 
@@ -233,6 +256,7 @@ public struct ProxyClient: Sendable {
         let bed_type: String?
         let colors: [String]?
         let machine: String?
+        let advanced: [String: String]?
     }
 
     public func createJob(model: ModelSummary, file: ModelFile, filaments: [String],
@@ -241,7 +265,7 @@ public struct ProxyClient: Sendable {
                            file_name: file.name, title: model.title, filaments: filaments,
                            layer_height: options.layerHeight, infill: options.infill,
                            supports: options.supports, walls: options.walls,
-                           bed_type: options.bedType, colors: options.colors, machine: options.machine ?? "Bambu Lab X1 Carbon 0.4 nozzle")
+                           bed_type: options.bedType, colors: options.colors, machine: options.machine ?? "Bambu Lab X1 Carbon 0.4 nozzle", advanced: options.advanced)
         return try JSONDecoder().decode(SliceJob.self, from: try await request("api/jobs", method: "POST", body: body))
     }
 
@@ -258,6 +282,7 @@ public struct ProxyClient: Sendable {
         if let v = options.bedType { q.append(.init(name: "bed_type", value: v)) }
         if let colors = options.colors { q.append(.init(name: "colors", value: colors.joined(separator: ","))) }
         if let machine = options.machine { q.append(.init(name: "machine", value: machine)) }
+        if let advanced = options.advanced { q.append(.init(name: "advanced", value: String(decoding: try JSONEncoder().encode(advanced), as: UTF8.self))) }
         if !title.isEmpty { q.append(.init(name: "title", value: title)) }
         if !member.isEmpty { q.append(.init(name: "member", value: member)) }
         if plate != 1 { q.append(.init(name: "plate", value: String(plate))) }
@@ -300,6 +325,11 @@ public struct ProxyClient: Sendable {
         return try await multipart("api/models/paint", name: name, data: data, colors: String(decoding: encoded, as: UTF8.self))
     }
 
+    public func transform(name: String, data: Data, edits: [Int: [String: Double]]) async throws -> Data {
+        let encoded = try JSONEncoder().encode(edits)
+        return try await multipart("api/models/transform", name: name, data: data, colors: String(decoding: encoded, as: UTF8.self), fieldName: "edits")
+    }
+
     public struct GCodeComparison: Codable, Sendable {
         public struct Value: Codable, Identifiable, Sendable {
             public var id: String { key }
@@ -324,7 +354,7 @@ public struct ProxyClient: Sendable {
     }
 
     private func multipart(_ path: String, name: String, data: Data, second: (String, Data)? = nil,
-                           colors: String? = nil, query: [URLQueryItem] = []) async throws -> Data {
+                           colors: String? = nil, query: [URLQueryItem] = [], fieldName: String = "colors") async throws -> Data {
         var c = URLComponents(url: baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
         if !query.isEmpty { c.queryItems = query }
         var req = URLRequest(url: c.url!); req.httpMethod = "POST"; req.timeoutInterval = 300
@@ -342,7 +372,7 @@ public struct ProxyClient: Sendable {
         }
         file(second == nil ? "file" : "left", name, data)
         if let second { file("right", second.0, second.1) }
-        if let colors { field("colors", colors) }
+        if let colors { field(fieldName, colors) }
         body.append(Data("--\(boundary)--\r\n".utf8)); req.httpBody = body
         let (reply, response) = try await URLSession.shared.data(for: req)
         if let http = response as? HTTPURLResponse, http.statusCode >= 400 {

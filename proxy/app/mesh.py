@@ -2,6 +2,7 @@
 import io
 import math
 import re
+import copy
 import struct
 import zipfile
 import xml.etree.ElementTree as ET
@@ -227,4 +228,50 @@ def paint(data, filename, colors):
                 content = ET.tostring(root, encoding="utf-8", xml_declaration=True)
             out.writestr(item, content)
         if remaining: raise ValueError("The selected object was not found.")
+    return output.getvalue()
+
+
+def transform(data, filename, edits):
+    if not isinstance(edits, dict): raise ValueError("Transform settings must be an object.")
+    if filename.lower().endswith(".stl"): data = _wrap(_stl(data))
+    source, output = io.BytesIO(data), io.BytesIO()
+    with zipfile.ZipFile(source) as z, zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as out:
+        if any(n.endswith(".gcode") for n in z.namelist()): raise ValueError("Cannot edit a sliced file.")
+        names = [n for n in z.namelist() if n.lower().endswith(".model")]
+        if MODEL in names: names.remove(MODEL); names.insert(0, MODEL)
+        remaining = {str(k): v for k, v in edits.items()}
+        for item in z.infolist():
+            content = z.read(item)
+            if item.filename in names and remaining:
+                root = ET.fromstring(content)
+                for resources in children(root, "resources"):
+                    for obj in children(resources, "object"):
+                        oid = obj.get("id")
+                        if oid not in remaining: continue
+                        edit = remaining.pop(oid)
+                        if not isinstance(edit, dict): raise ValueError("Invalid object transform.")
+                        for key in edit:
+                            if key not in ("x", "y", "z", "scale", "rotation", "duplicate"): raise ValueError(f"Unknown transform {key}")
+                        dx, dy, dz = (float(edit.get(k, 0)) for k in ("x", "y", "z"))
+                        scale = float(edit.get("scale", 1))
+                        if not 0.01 <= scale <= 100: raise ValueError("Scale must be between 0.01 and 100.")
+                        angle = math.radians(float(edit.get("rotation", 0)))
+                        if not all(math.isfinite(n) for n in (dx, dy, dz, scale, angle)): raise ValueError("Transform must be finite.")
+                        for model_mesh in children(obj, "mesh"):
+                            for group in children(model_mesh, "vertices"):
+                                for v in children(group, "vertex"):
+                                    vx, vy, vz = (float(v.get(k, "0")) for k in ("x", "y", "z"))
+                                    v.set("x", str((vx * math.cos(angle) - vy * math.sin(angle)) * scale + dx))
+                                    v.set("y", str((vx * math.sin(angle) + vy * math.cos(angle)) * scale + dy))
+                                    v.set("z", str(vz * scale + dz))
+                        if edit.get("duplicate"):
+                            dup = copy.deepcopy(obj)
+                            ids = [int(o.get("id")) for o in children(resources, "object") if (o.get("id") or "").isdigit()]
+                            dup.set("id", str(max(ids) + 1))
+                            resources.append(dup)
+                            for build in children(root, "build"):
+                                _element(build, "item", objectid=dup.get("id"), transform="1 0 0 0 1 0 0 0 1 30 0 0")
+                content = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+            out.writestr(item, content)
+        if remaining: raise ValueError("Object was not found.")
     return output.getvalue()

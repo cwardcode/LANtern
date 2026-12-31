@@ -24,10 +24,12 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
     public var mapping: [Int]?
     public var printerID: UUID?
     public var cost: Double?
+    public var notes = ""
+    public var uploadConfirmed = false
 
     enum CodingKeys: String, CodingKey {
         case id, date, title, source, sdPath, md5, thumbnail, filaments, plate, state, started, ended, progress, reason
-        case sequenceID, spoolIDs, deductedGrams, usageOverride, preset, mapping, printerID, cost
+        case sequenceID, spoolIDs, deductedGrams, usageOverride, preset, mapping, printerID, cost, notes, uploadConfirmed
     }
 
     public init(from decoder: Decoder) throws {
@@ -47,6 +49,8 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
         preset = try c.decodeIfPresent(PrintPreset.self, forKey: .preset); mapping = try c.decodeIfPresent([Int].self, forKey: .mapping)
         printerID = try c.decodeIfPresent(UUID.self, forKey: .printerID)
         cost = try c.decodeIfPresent(Double.self, forKey: .cost)
+        notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
+        uploadConfirmed = try c.decodeIfPresent(Bool.self, forKey: .uploadConfirmed) ?? false
     }
 
     public init(date: Date = Date(), title: String, source: String, sdPath: String, md5: String,
@@ -57,7 +61,7 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
 
     public var stateLabel: String {
         switch state {
-        case .submitted: return "Request sent"
+        case .submitted: return uploadConfirmed ? "Uploaded; request sent" : "Request sent"
         case .accepted: return "Accepted; waiting for printer"
         case .preparing: return "Preparing"
         case .running: return "Printing"

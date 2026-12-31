@@ -8,6 +8,7 @@ struct HistoryView: View {
     @EnvironmentObject var store: AppStore
     @State private var reprinting: PrintRecord?
     @State private var usageRecord: PrintRecord?
+    @State private var note: PrintRecord?
 
     var body: some View {
         List {
@@ -24,6 +25,7 @@ struct HistoryView: View {
                                     .font(.caption).foregroundStyle(r.state == .failed || r.state == .rejected ? .red : .secondary)
                             }
                             if let reason = r.reason { Text(reason).font(.caption).foregroundStyle(.red).lineLimit(2) }
+                            if !r.notes.isEmpty { Text(r.notes).font(.caption).lineLimit(2) }
                             if let cost = r.cost { Text("Estimated cost: \(cost, format: .currency(code: Locale.current.currency?.identifier ?? "USD"))").font(.caption).foregroundStyle(.secondary) }
                         }
                         Spacer()
@@ -38,6 +40,7 @@ struct HistoryView: View {
                     if let preset = r.preset {
                         Button("Save preset") { store.savePreset(preset) }.tint(.accentGreen)
                     }
+                    Button("Notes") { note = r }
                 }
             }
             .onDelete { offsets in
@@ -53,6 +56,7 @@ struct HistoryView: View {
         }
         .sheet(item: $reprinting) { ReprintSheet(record: $0) }
         .sheet(item: $usageRecord) { UsageSheet(record: $0) }
+        .sheet(item: $note) { record in PrintNotesView(record: record) }
     }
 
     @ViewBuilder func thumb(_ r: PrintRecord) -> some View {
@@ -211,11 +215,13 @@ struct ImportView: View {
     @State private var painted: Data?
     @State private var paintCount = 1
     @State private var palette = ["FFFFFF", "FF0000", "0000FF", "FFFF00"]
+    @State private var advanced: [String: String] = [:]
+    @State private var transforming = false
     @AppStorage(SliceOptionsEditor.plateKey) private var bedType = SliceOptionsEditor.defaultPlate
 
     /// Anything that changes the sliced result.
     var sliceSettings: String {
-        "\(material) \(filament) \(layerHeight) \(infill) \(supportsOn) \(supports) \(plate) \(arrange) \(bedType) \(paintCount)"
+        "\(material) \(filament) \(layerHeight) \(infill) \(supportsOn) \(supports) \(plate) \(arrange) \(bedType) \(paintCount) \(advanced)"
     }
 
     var trays: [AMSTray] { store.status.ams.flatMap(\.trays).filter { $0.supportsLegacyMapping && !$0.type.isEmpty } }
@@ -251,6 +257,18 @@ struct ImportView: View {
                         })).sorted(), id: \.self) { Text($0.replacingOccurrences(of: " @BBL X1C", with: "")).tag($0) }
                     }
                     SliceOptionsEditor(layerHeight: $layerHeight, infill: $infill, supportsOn: $supportsOn, supports: $supports)
+                    DisclosureGroup("Advanced slicing") {
+                        Picker("Infill pattern", selection: Binding(get: { advanced["infill_pattern"] ?? "grid" }, set: { advanced["infill_pattern"] = $0 })) {
+                            ForEach(["grid", "gyroid", "cubic", "triangles", "lightning", "honeycomb", "rectilinear", "concentric"], id: \.self) { Text($0).tag($0) }
+                        }
+                        Picker("Seam", selection: Binding(get: { advanced["seam_position"] ?? "aligned" }, set: { advanced["seam_position"] = $0 })) {
+                            ForEach(["aligned", "nearest", "back", "random"], id: \.self) { Text($0).tag($0) }
+                        }
+                        ForEach(["wall_loops", "top_shell_layers", "bottom_shell_layers", "skirt_loops"], id: \.self) { key in
+                            Stepper("\(key.replacingOccurrences(of: "_", with: " ")): \(advanced[key] ?? "default")",
+                                    value: Binding(get: { Int(advanced[key] ?? "2") ?? 2 }, set: { advanced[key] = String($0) }), in: 0...20)
+                        }
+                    }
                     Button("Save as preset") { saving = true }.buttonStyle(.bordered)
                     if let inspection {
                         if inspection.plates.count > 1 {
@@ -265,6 +283,7 @@ struct ImportView: View {
                     if let file {
                         Label(file.lastPathComponent, systemImage: "doc").font(.footnote).lineLimit(2)
                         if file.pathExtension.lowercased() == "stl" || file.pathExtension.lowercased() == "3mf" && !file.lastPathComponent.lowercased().contains(".gcode.") {
+                            Button("Transform / duplicate") { transforming = true }.buttonStyle(.bordered)
                             Button { painting = true } label: { Label(painted == nil ? "Paint colours" : "Edit colours", systemImage: "paintbrush.pointed") }
                                 .buttonStyle(.bordered)
                         }
@@ -310,6 +329,13 @@ struct ImportView: View {
         .screenBackground()
         .navigationTitle(downloaded ? "Print" : "Import")
         .sheet(isPresented: $saving) { PresetSheet(preset: preset) }
+        .sheet(isPresented: $transforming) {
+            if let file { TransformView(file: file) { data in
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("lantern-\(UUID().uuidString).3mf")
+                do { try data.write(to: url); self.file = url; job = nil; inspection = nil; inspected = nil }
+                catch { status = error.localizedDescription }
+            } }
+        }
         .sheet(isPresented: $painting) {
             if let file {
                 PaintView(file: file, data: painted, palette: $palette) { data, count in
@@ -413,7 +439,7 @@ struct ImportView: View {
                                                 supports: supportsOn ? supports : nil,
                                                 bedType: bedType,
                                                 colors: paintCount > 1 ? palette.prefix(paintCount).map { "#\($0)" } : nil,
-                                                machine: store.activePrinter?.machine)
+                                                machine: store.activePrinter?.machine, advanced: advanced.isEmpty ? nil : advanced)
             var j = try await proxy.importFile(name: painted == nil ? name : "painted.3mf", data: data,
                                                filaments: (0..<max(1, paintCount)).map { _ in filament },
                                                options: opts, title: model?.title ?? "", member: member,

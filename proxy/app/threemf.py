@@ -288,6 +288,7 @@ def toolpath(path: Path, plate: int = 1, layer: int = 0) -> dict:
     relative = False
     layer_index = -1
     current_type = "other"
+    speed = 0.0
     for line in lines:
         if re.match(r";\s*(?:LAYER_CHANGE|CHANGE_LAYER|LAYER:)", line, re.I):
             layer_index += 1
@@ -302,11 +303,12 @@ def toolpath(path: Path, plate: int = 1, layer: int = 0) -> dict:
         try:
             nx, ny, nz = float(words.get("X", x)), float(words.get("Y", y)), float(words.get("Z", z))
             ne = float(words.get("E", e if not relative else 0))
+            if "F" in words: speed = float(words["F"])
         except ValueError: continue
         if layer_index == chosen and ("X" in words or "Y" in words):
             active = "travel" if "E" not in words or (ne <= 0 if relative else ne <= e) else current_type
             if len(segments) < 15000 and (abs(nx - x) + abs(ny - y) > 0.001):
-                segments.append([round(x, 2), round(y, 2), round(nx, 2), round(ny, 2), extruder, active])
+                segments.append([round(x, 2), round(y, 2), round(nx, 2), round(ny, 2), extruder, active, round(speed, 1)])
         if "E" in words: e = ne if not relative else e + ne
         x, y, z = nx, ny, nz
     if not heights:

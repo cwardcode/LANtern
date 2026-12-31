@@ -140,6 +140,7 @@ class JobRequest(BaseModel):
     plate: int = Field(default=1, ge=1, le=36)
     arrange: bool = False
     colors: list[str] = Field(default_factory=list)
+    advanced: dict = Field(default_factory=dict)
 
 
 @app.post("/api/jobs", dependencies=[Depends(auth)])
@@ -152,6 +153,8 @@ async def create_job(req: JobRequest):
     req.filaments = [profiles.machine_filament(req.machine, f) for f in req.filaments]
     job = jobs.create(req.title, req.filaments)
     overrides = slicer.process_overrides(req.layer_height, req.infill, req.supports, req.walls, req.bed_type)
+    try: overrides.update(slicer.advanced_overrides(req.advanced))
+    except ValueError as e: raise HTTPException(422, str(e)) from e
     jobs.start(job, req.provider, req.model_id, req.file_id, req.file_name, req.machine, req.process,
                req.filaments, overrides, plate=req.plate, arrange=req.arrange, colors=req.colors)
     return _view(job)
@@ -228,6 +231,40 @@ async def upload_to_printer(job_id: str, req: UploadRequest):
 class PrinterRef(BaseModel):
     printer_ip: str
     access_code: str
+
+
+class PrinterOperation(PrinterRef):
+    action: str
+    path: str
+    name: str = ""
+
+
+@app.post("/api/printer/manage", dependencies=[Depends(auth)])
+async def printer_manage(req: PrinterOperation):
+    try:
+        await asyncio.to_thread(printer_ftp.manage, req.printer_ip, req.access_code, req.action, req.path, req.name)
+    except ValueError as e:
+        raise HTTPException(422, str(e)) from e
+    except Exception as e:
+        raise HTTPException(502, f"Printer file operation failed: {e}")
+    return {"ok": True}
+
+
+@app.post("/api/printer/upload", dependencies=[Depends(auth)])
+async def printer_upload(request: Request, ip: str, code: str, path: str = "/", filename: str = ""):
+    if not filename or Path(filename).name != filename or filename in (".", ".."):
+        raise HTTPException(422, "Enter a file name.")
+    folder = printer_ftp.safe_path(path)
+    body = await request.body()
+    if not body or len(body) > config.MAX_DOWNLOAD_BYTES:
+        raise HTTPException(413, "Empty or oversized file")
+    with tempfile.TemporaryDirectory(dir=config.DATA_DIR) as tmp:
+        local = Path(tmp) / filename
+        local.write_bytes(body)
+        remote = (folder.rstrip("/") + "/" + filename).lstrip("/")
+        try: await asyncio.to_thread(printer_ftp.upload, ip, code, local, remote)
+        except Exception as e: raise HTTPException(502, f"Printer upload failed: {e}")
+    return {"ok": True}
 
 
 @app.post("/api/printer/files", dependencies=[Depends(auth)])
@@ -348,6 +385,15 @@ async def paint_model(file: UploadFile = File(...), colors: str = Form(...)):
         raise HTTPException(422, str(e)) from e
 
 
+@app.post("/api/models/transform", dependencies=[Depends(auth)])
+async def transform_model(file: UploadFile = File(...), edits: str = Form(...)):
+    data = await _upload(file)
+    try:
+        return Response(mesh.transform(data, file.filename or "", json.loads(edits)), media_type="application/octet-stream")
+    except (ValueError, KeyError, zipfile.BadZipFile, ET.ParseError) as e:
+        raise HTTPException(422, str(e)) from e
+
+
 @app.post("/api/models/compare", dependencies=[Depends(auth)])
 async def compare_models(left: UploadFile = File(...), right: UploadFile = File(...),
                          left_plate: int = Query(1, ge=1, le=36), right_plate: int = Query(1, ge=1, le=36)):
@@ -383,7 +429,7 @@ async def import_job(request: Request, filename: str, title: str = "", machine: 
                      process: str = config.DEFAULT_PROCESS, filaments: str = config.DEFAULT_FILAMENT,
                      layer_height: float | None = None, infill: int | None = None,
                      supports: bool | None = None, walls: int | None = None, member: str = "", bed_type: str | None = None,
-                     plate: int = Query(1, ge=1, le=36), arrange: bool = False, colors: str = ""):
+                     plate: int = Query(1, ge=1, le=36), arrange: bool = False, colors: str = "", advanced: str = ""):
     """Slice a file the user already has (e.g. downloaded from MakerWorld); the raw file is the request body."""
     filename, body = await _model_upload(request, filename, member)
     fl = [f for f in filaments.split(",") if f]
@@ -394,6 +440,9 @@ async def import_job(request: Request, filename: str, title: str = "", machine: 
     src = job.dir / jobs._safe(filename)
     src.write_bytes(body)
     overrides = slicer.process_overrides(layer_height, infill, supports, walls, bed_type)
+    if advanced:
+        try: overrides.update(slicer.advanced_overrides(json.loads(advanced)))
+        except (ValueError, TypeError) as e: raise HTTPException(422, str(e)) from e
     colors_list = [c for c in colors.split(",") if c]
     if any(not re.fullmatch(r"#[0-9a-fA-F]{6}", c) for c in colors_list) or len(colors_list) > 4 or colors_list and len(colors_list) != len(fl):
         raise HTTPException(422, "Provide one #RRGGBB colour per filament (up to four).")

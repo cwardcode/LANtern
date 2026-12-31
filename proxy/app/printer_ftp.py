@@ -10,6 +10,7 @@ import socket
 import ssl
 import threading
 from pathlib import Path
+import re
 
 from . import config
 
@@ -135,6 +136,36 @@ def download(ip: str, access_code: str, remote_path: str, dest: Path) -> Path:
     finally:
         _close(ftp)
     return dest
+
+
+def safe_path(path: str) -> str:
+    if not path.startswith("/") or any(p in (".", "..") for p in path.split("/")) or any(ord(c) < 32 for c in path):
+        raise ValueError("Use an absolute printer path without dot segments or control characters.")
+    return path
+
+
+def manage(ip: str, access_code: str, action: str, path: str, name: str = "") -> None:
+    path = safe_path(path)
+    if action not in ("mkdir", "rename", "delete"):
+        raise ValueError("Unsupported file operation.")
+    if path == "/" and action != "mkdir":
+        raise ValueError("The storage root cannot be deleted or renamed.")
+    if action == "mkdir" and not path.endswith("/"):
+        path += "/"
+    if action in ("rename", "mkdir"):
+        if not name or name in (".", "..") or "/" in name or "\\" in name or not re.fullmatch(r"[\w .()\-]{1,100}", name):
+            raise ValueError("Enter a valid file or folder name.")
+    ftp = _open(ip, access_code)
+    try:
+        if action == "mkdir": ftp.mkd(path + name)
+        elif action == "rename": ftp.rename(path, path.rsplit("/", 1)[0] + "/" + name)
+        else:
+            try: ftp.delete(path)
+            except ftplib.error_perm as e:
+                if "550" not in str(e): raise
+                ftp.rmd(path)
+    finally:
+        _close(ftp)
 
 
 def md5(path: Path) -> str:
