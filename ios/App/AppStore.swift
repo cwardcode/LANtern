@@ -445,7 +445,7 @@ final class AppStore: ObservableObject {
         let active = ActivePrint(title: record.title, sdPath: record.sdPath, plate: plate)
         if let id = selectedPrinter { UserDefaults.standard.set(try? JSONEncoder().encode(active), forKey: "activePrint.\(id.uuidString)") }
         library.record(record)
-        for s in inventory.lowSpools where s.slot != nil {
+        for s in scopedInventory.lowSpools where s.slot != nil {
             notify("Spool running low", "\(s.name) has about \(Int(s.remainingGrams)) g left.")
         }
         return true

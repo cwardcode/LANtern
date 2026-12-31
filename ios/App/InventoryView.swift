@@ -5,6 +5,7 @@ import SwiftUI
 struct InventoryCard: View {
     @EnvironmentObject var store: AppStore
     @State private var adding = false
+    @State private var editing: Spool?
 
     var slots: [AMSTray] { store.status.ams.flatMap(\.trays).filter(\.supportsLegacyMapping) }
 
@@ -17,16 +18,21 @@ struct InventoryCard: View {
                 HStack(spacing: 12) {
                     SpoolView(colorHex: sp.colorHex).frame(width: 32, height: 32)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("\(sp.name) · \(sp.material)").font(.subheadline.weight(.semibold))
+                        Button { editing = sp } label: { Text("\(sp.name) · \(sp.material)").font(.subheadline.weight(.semibold)) }.buttonStyle(.plain)
                         ProgressView(value: sp.fraction).tint(sp.remainingGrams <= store.inventory.lowThresholdGrams ? .orange : .accentGreen)
                         Text("\(Int(sp.remainingGrams)) g left").font(.caption).foregroundStyle(.secondary)
                         if sp.autoDetected { Text("Detected by AMS").font(.caption2).foregroundStyle(.secondary) }
+                        if let k = sp.kValue { Text("K \(k, specifier: "%.3f")").font(.caption2).foregroundStyle(.secondary) }
                     }
                     Menu {
                         ForEach(slots) { t in
                             Button("AMS \(t.amsId + 1) slot \(t.trayId + 1)") { store.assignSpool(sp.id, slot: t.id) }
                         }
                         Button("Not loaded") { store.assignSpool(sp.id, slot: nil) }
+                        Button("Edit spool") { editing = sp }
+                        ForEach(store.inventory.duplicates(sp)) { duplicate in
+                            Button("Merge into \(duplicate.name)") { store.inventory.merge(sp.id, into: duplicate.id) }
+                        }
                         Button("Delete", role: .destructive) { store.inventory.spools.removeAll { $0.id == sp.id } }
                     } label: {
                         Text(sp.slot.map { "AMS \($0 / 4 + 1)·\($0 % 4 + 1)" } ?? "Unloaded").font(.caption.weight(.semibold))
@@ -36,6 +42,7 @@ struct InventoryCard: View {
             Button { adding = true } label: { Label("Add spool", systemImage: "plus") }.buttonStyle(.bordered)
         }
         .sheet(isPresented: $adding) { AddSpoolSheet() }
+        .sheet(item: $editing) { EditSpoolSheet(spool: $0) }
     }
 }
 
@@ -55,6 +62,7 @@ private struct AddSpoolSheet: View {
                 Picker("Material", selection: $material) {
                     ForEach(PrintView.materials, id: \.self) { Text($0) }
                 }
+
                 ColorPicker("Colour", selection: $color, supportsOpacity: false)
                 TextField("Optional Orca filament profile", text: $profile)
                 Stepper("Weight \(Int(grams)) g", value: $grams, in: 100...5000, step: 50)
@@ -75,6 +83,52 @@ private struct AddSpoolSheet: View {
             }
         }
         .presentationDetents([.medium])
+    }
+}
+
+private struct EditSpoolSheet: View {
+    @EnvironmentObject var store: AppStore
+    @Environment(\.dismiss) var dismiss
+    let spool: Spool
+    @State private var name = ""
+    @State private var profile = ""
+    @State private var grams = ""
+    @State private var k = ""
+    @State private var tag = ""
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Name", text: $name)
+                TextField("Orca filament profile", text: $profile)
+                TextField("Remaining grams", text: $grams).keyboardType(.decimalPad)
+                TextField("K value (optional)", text: $k).keyboardType(.decimalPad)
+                TextField("RFID tag (optional)", text: $tag)
+                Text("Editing remaining grams keeps it manual until you clear that field. RFID helps recognize the same spool across printers.")
+                    .font(.footnote)
+            }
+            .navigationTitle("Edit spool")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Save") {
+                    if let i = store.inventory.spools.firstIndex(where: { $0.id == spool.id }) {
+                        store.inventory.spools[i].name = name
+                        store.inventory.spools[i].profile = profile
+                        store.inventory.spools[i].tagUID = tag
+                        if let value = Double(grams.replacingOccurrences(of: ",", with: ".")) {
+                            store.inventory.spools[i].remainingGrams = max(0, min(store.inventory.spools[i].totalGrams, value))
+                            store.inventory.spools[i].manualWeight = true
+                        } else { store.inventory.spools[i].manualWeight = false }
+                        store.inventory.spools[i].kValue = Double(k.replacingOccurrences(of: ",", with: "."))
+                    }
+                    dismiss()
+                }.disabled(name.isEmpty || !grams.isEmpty && Double(grams.replacingOccurrences(of: ",", with: ".")) == nil) }
+            }
+            .onAppear {
+                name = spool.name; profile = spool.profile; tag = spool.tagUID
+                if spool.manualWeight { grams = String(format: "%.1f", spool.remainingGrams) }
+                if let value = spool.kValue { k = String(format: "%.3f", value) }
+            }
+        }
     }
 }
 

@@ -269,8 +269,8 @@ struct ImportView: View {
                             }
                         })) {
                             Text("Use profile above").tag(Optional<UUID>.none)
-                            ForEach(store.scopedInventory.spools) { spool in
-                                Text("\(spool.name) · \(spool.material)").tag(Optional(spool.id))
+                            ForEach(store.scopedInventory.spools.sorted { ($0.slot != nil) && ($1.slot == nil) }) { spool in
+                                Text("\(spool.name) · \(spool.material)\(spool.slot != nil ? " · loaded" : "")").tag(Optional(spool.id))
                             }
                         }
                     }
@@ -341,6 +341,10 @@ struct ImportView: View {
                         ForEach(store.scopedInventory.shortfalls(usage: job.filamentInfo, mapping: mapping)) { sp in
                             Label("\(sp.name) may run out (\(Int(sp.remainingGrams)) g left)", systemImage: "exclamationmark.triangle.fill")
                                 .font(.footnote).foregroundStyle(.orange)
+                            let backups = store.scopedInventory.backupOptions(for: sp)
+                            if !backups.isEmpty {
+                                Text("Loaded backups: \(backups.prefix(3).map(\.name).joined(separator: ", "))").font(.caption)
+                            }
                         }
                         PrintOptionsEditor(options: $options)
                         Button { Task { await start(job) } } label: {

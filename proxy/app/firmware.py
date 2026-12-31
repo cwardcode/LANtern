@@ -7,12 +7,22 @@ import httpx
 
 from . import config, printer_ftp
 
-PAGE = "https://bambulab.com/en/support/firmware-download/x1"
+PAGE = "https://wiki.bambulab.com/en/x1/manual/X1-X1C-firmware-release-history"
 CDN = "public-cdn.bblmw.com"
 LATEST = "01.12.01.00"
 MQTT_LAST = "01.08.05.00"
 OFFLINE_MIN = "01.08.02.00"
-KNOWN = {"01.12.01.00": "https://public-cdn.bblmw.com/upgrade/device/offline/BL-P001/01.12.01.00/2aeb53e43a/offline-ota-p001_v01.12.01.00-20261021111959.zip"}
+KNOWN = {
+    "01.12.01.00": "https://public-cdn.bblmw.com/upgrade/device/offline/BL-P001/01.12.01.00/2aeb53e43a/offline-ota-p001_v01.12.01.00-20261021111959.zip",
+    "01.12.00.00": "https://public-cdn.bblmw.com/upgrade/device/offline/BL-P001/01.12.00.00/33fb5e89fd/offline-ota-p001_v01.12.00.00-20260804111828.zip",
+    "01.11.02.00": "https://public-cdn.bblmw.com/upgrade/device/offline/BL-P001/01.11.02.00/e63e21a87c/offline-ota-p001_v01.11.02.00-20251210083345.zip",
+    "01.10.00.00": "https://public-cdn.bblmw.com/upgrade/device/offline/BL-P001/01.10.00.00/1e3106476a/offline-ota-p001_v01.10.00.00-20250729201515.zip",
+    "01.09.01.00": "https://public-cdn.bblmw.com/upgrade/device/offline/BL-P001/01.09.01.00/03755a3d8c/offline-ota-p001_v01.09.01.00-20250611151441.zip",
+    "01.09.00.01": "https://public-cdn.bblmw.com/upgrade/device/offline/BL-P001/01.09.00.01/d1d2a87ccb/offline-ota-p001_v01.09.00.01-20250430043209.zip",
+    "01.08.50.32": "https://public-cdn.bblmw.com/upgrade/device/offline/BL-P001/01.08.50.32/0ef67b3c33/offline-ota-p001_v01.08.50.32-20250430005956.zip",
+    "01.08.05.00": "https://public-cdn.bblmw.com/upgrade/device/offline/BL-P001/01.08.05.00/02c0a59ff7/offline-ota-p001_v01.08.05.00-20250312100742.zip",
+    "01.08.02.00": "https://public-cdn.bblmw.com/upgrade/device/offline/BL-P001/01.08.02.00/e750866b34/offline-ota-p001_v01.08.02.00-20240812145251.zip",
+}
 
 
 def version(value: str) -> tuple[int, ...] | None:
@@ -32,14 +42,13 @@ async def releases() -> dict:
         async with httpx.AsyncClient(timeout=15, follow_redirects=True) as client:
             r = await client.get(PAGE)
             r.raise_for_status()
-        found = {}
+        found = dict(KNOWN)
         for u in re.findall(r"https://public-cdn\.bblmw\.com/upgrade/device/offline/BL-P001/[^\"'<> ]+\.zip", r.text):
             m = re.search(r"/(BL-P001)/(\d{2}\.\d{2}\.\d{2}\.\d{2})/", u)
             if m and official_url(u): found[m[2]] = u
-        if not found: raise ValueError("No official firmware packages found.")
         return {"versions": sorted(found, key=version, reverse=True), "urls": found, "source": "official", "error": None}
     except (httpx.HTTPError, ValueError) as e:
-        return {"versions": list(KNOWN), "urls": dict(KNOWN), "source": "bundled", "error": str(e)}
+        return {"versions": list(KNOWN), "urls": dict(KNOWN), "source": "bundled", "error": "Official release history unavailable; showing known official CDN packages."}
 
 
 def filename(name: str) -> bool:

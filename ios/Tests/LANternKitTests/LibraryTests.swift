@@ -149,4 +149,20 @@ final class LibraryTests: XCTestCase {
         XCTAssertNil(inv.spools[0].slot)
         XCTAssertEqual(inv.spools.count, 2)
     }
+
+    func testRFIDSpoolMovesBetweenPrintersAndMergesDuplicates() {
+        let p1 = UUID(), p2 = UUID()
+        var inv = Inventory()
+        var status = PrinterStatus()
+        status.apply(report: ["print": ["ams": ["ams": [["id": "0", "tray": [["id": "0", "tray_type": "PLA", "tray_color": "FF0000FF", "remain": 75, "tag_uid": "ABCD"]]]]]]])
+        inv.syncDetected(status.ams.flatMap(\.trays), printer: p1)
+        inv.syncDetected(status.ams.flatMap(\.trays), printer: p2)
+        XCTAssertEqual(inv.spools.count, 1)
+        XCTAssertEqual(inv.spools[0].printerID, p2)
+        var duplicate = inv.spools[0]; duplicate.id = UUID(); duplicate.name = "Duplicate"; duplicate.slot = nil
+        inv.spools.append(duplicate)
+        XCTAssertEqual(inv.duplicates(inv.spools[0]).count, 1)
+        inv.merge(duplicate.id, into: inv.spools[0].id)
+        XCTAssertEqual(inv.spools.count, 1)
+    }
 }

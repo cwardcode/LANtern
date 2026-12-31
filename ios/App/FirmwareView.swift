@@ -46,7 +46,7 @@ struct FirmwareView: View {
                     Picker("Version", selection: $selected) {
                         ForEach(releases.versions, id: \.self) { Text($0).tag($0) }
                     }
-                    if let error = releases.error { Text("Official list unavailable; showing bundled release: \(error)").font(.caption) }
+                    if let error = releases.error { Text(error).font(.caption) }
                 }
                 Button("Stage on printer SD card") { confirm = true }
                     .disabled(selected.isEmpty || busy || !store.connected || !idle || store.status.sdCard == false || current.isEmpty ||

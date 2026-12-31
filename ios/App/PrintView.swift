@@ -145,7 +145,7 @@ struct MappingEditor: View {
                                                   set: { if mapping.indices.contains(i) { mapping[i] = $0 } })) {
                     ForEach(trays) { tray in
                         let spool = store.scopedInventory.spool(inSlot: tray.id)
-                        Text("AMS \(tray.amsId + 1)·\(tray.trayId + 1) \(spool?.name ?? tray.type)")
+                        Text("AMS \(tray.amsId + 1)·\(tray.trayId + 1) \(spool?.name ?? tray.type)\(spool.map { " · \(Int($0.remainingGrams))g" } ?? (tray.remain >= 0 ? " · \(tray.remain)%" : ""))")
                             .tag(tray.id)
                     }
                     Text("External").tag(PrinterCommand.externalSpool)

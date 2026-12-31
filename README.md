@@ -56,6 +56,9 @@ iPhone app ──MQTT/TLS :8883──▶ printer          status, controls, AMS,
 | Tools | Jog X/Y/Z, home, extrude/retract, calibration, G-code console (wrench icon on the Printer tab) |
 | Inventory | Track spools by weight, assign them to AMS slots; confirmed print progress deducts estimated usage; correct failed/stopped usage manually; warnings for shortfalls and low spools |
 | AMS filament library | Loaded AMS filaments are automatically added to the inventory and appear in print-start material/filament selectors; RFID/tag IDs prevent duplicates when available, and manual names are preserved |
+| Spool tracking | Edit names, RFID, remaining grams, K-value and Orca profile; recognize a tagged spool across printers; merge duplicates; see loaded backup suggestions and pre-print shortfalls |
+
+Firmware release lookup now uses Bambu’s official X1 release-history wiki plus bundled official CDN links. The download page may return a Cloudflare challenge; LANtern does not attempt to bypass it.
 | Alerts | Local notifications (finished/failed/paused, low AMS filament); plain-English **HMS** explanations; Live Activity + home-screen widget |
 | Push relay | The proxy can watch the printer 24/7 and push to your phone via ntfy (with a camera snapshot), keep the Live Activity current via APNs, fire a Home Assistant webhook, and publish HA sensors over MQTT |
 | Multiple printers | Add named Bambu printers with separate IP, serial, access code, proxy URL and token; fleet status and printer selection on the Printer tab |
