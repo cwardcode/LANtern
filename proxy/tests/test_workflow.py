@@ -170,6 +170,18 @@ def test_mesh_validation_and_repair(tmp_path):
     assert struct.unpack_from("<I", repaired, 80)[0] == 1
 
 
+def test_custom_filament_validation_and_hms_steps(monkeypatch):
+    from app import hms
+    monkeypatch.setattr(profiles, "resolve", lambda kind,name: {"filament_type":["PLA"],"name":"base"})
+    result = profiles.custom({"name":"My PLA","inherits":"base","nozzle_temperature":[220]})
+    assert result["name"] == "My PLA" and result["filament_type"] == ["PLA"]
+    with pytest.raises(ValueError): profiles.custom({"name":"bad"})
+    async def table(): return {}
+    monkeypatch.setattr(hms, "_table", table)
+    import asyncio
+    assert asyncio.run(hms.lookup(1,2))["steps"]
+
+
 def test_color_cache_changes_and_cli_flags(tmp_path, monkeypatch):
     src = tmp_path / "a.stl"; src.write_bytes(stl())
     key = jobs.cache_key(src, "M", "P", ["A", "A"], {}, colors=["#FFFFFF", "#FF0000"])

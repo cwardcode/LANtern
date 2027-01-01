@@ -68,3 +68,7 @@ LANtern supports VoiceOver labels for primary actions, text-based states alongsi
 - **Room sensor:** optionally enter a Home Assistant state URL and bearer token in Settings. Only configured temperature/humidity fields are displayed. The token is stored in the iPhone Keychain.
 - **Support bundle:** Diagnostics → **Export support bundle** exports redacted versions, firmware, results and slicer filament settings, not access codes or tokens.
 - **iPad/watch:** iPad uses an adaptive sidebar on supported iOS versions. The optional watch app and complication show read-only printer status; they do not send controls.
+- **Custom filament profiles:** Import → **Import filament profile** accepts Orca JSON, including exported profiles. LANtern shows the inherited profile, compatibility warning and app overrides. Profiles stay on the phone and are sent only for slices that select them.
+- **HMS resolution:** tap **What to check** on an alert for safe guidance and notes. **Alert history** records first/last sightings, recurrences and clearing when the printer explicitly reports an empty list.
+- **Calibration history:** Tools → **Calibration history** records requests and manual results/notes. A request is not proof that calibration completed.
+- **Offline model cache:** recent search results and thumbnails are cached for seven days. When search fails, LANtern shows cached results and labels them as potentially stale.

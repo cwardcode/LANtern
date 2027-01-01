@@ -12,6 +12,7 @@ struct ToolsView: View {
     @State private var confirmCalibrate = false
     @State private var confirmGcode = false
     @AppStorage("gcodeMacros") private var macros = ""
+    @State private var history = false
 
     private var toolsAvailable: Bool {
         store.connected && store.hasPrinterStatus && ["IDLE", "FINISH"].contains(store.status.gcodeState)
@@ -65,10 +66,20 @@ struct ToolsView: View {
             }
             .disabled(!toolsAvailable)
             .navigationTitle("Tools")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .topBarLeading) { Button("Calibration history") { history = true } }
+            }
+            .sheet(isPresented: $history) { NavigationStack { CalibrationHistoryView() } }
             .confirmationDialog("Run calibration? The printer will move and heat.", isPresented: $confirmCalibrate,
                                 titleVisibility: .visible) {
-                Button("Run") { store.send(PrinterCommand.calibrate(calibration)) }
+                Button("Run") {
+                    if store.send(PrinterCommand.calibrate(calibration)) {
+                        let names = [(.bedLeveling, "Bed leveling"), (.vibration, "Vibration compensation"), (.motorNoise, "Motor noise cancellation"), (.lidar, "Lidar")]
+                            .filter { calibration.contains($0.0) }.map(\.1).joined(separator: ", ")
+                        store.recordCalibration(names, result: "Request sent; not confirmed")
+                    }
+                }
             }
             .confirmationDialog("Send G-code to \(store.activePrinter?.display ?? "printer")? It may move or heat the printer.", isPresented: $confirmGcode, titleVisibility: .visible) {
                 Button("Send") { store.send(PrinterCommand.gcode(gcode)); gcode = "" }

@@ -80,3 +80,23 @@ def write_flat(kind: str, name: str, dest: Path, overrides: dict | None = None) 
     data.update(overrides or {})
     dest.write_text(json.dumps(data))
     return dest
+
+
+def custom(data: dict) -> dict:
+    if not isinstance(data, dict): raise ValueError("Custom profile must be a JSON object.")
+    if isinstance(data.get("data"), dict):
+        data = data["data"] | ({"name": data["name"]} if "name" in data else {})
+    data = dict(data)
+    name = data.get("name")
+    if not isinstance(name, str) or not name.strip(): raise ValueError("Custom profile needs a name.")
+    parent = data.get("inherits")
+    if parent:
+        if not isinstance(parent, str): raise ValueError("Invalid inherited profile.")
+        data = resolve("filament", parent) | data
+    if not any(k in data for k in ("filament_type","nozzle_temperature","filament_settings_id","inherits")):
+        raise ValueError("This does not look like an Orca filament profile.")
+    if any(k in data for k in ("gcode_flavor","machine_start_gcode","machine_end_gcode")):
+        raise ValueError("Machine profiles are not supported here.")
+    data.pop("inherits",None)
+    data["name"] = name
+    return data

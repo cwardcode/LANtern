@@ -254,6 +254,7 @@ struct ImportView: View {
     @State private var profileDocument: BackupFile?
     @State private var meshReport: MeshReport?
     @State private var meshBusy = false
+    @State private var importingProfile = false
     @AppStorage(SliceOptionsEditor.plateKey) private var bedType = SliceOptionsEditor.defaultPlate
 
     /// Anything that changes the sliced result.
@@ -291,9 +292,18 @@ struct ImportView: View {
                         .onChange(of: selectedPreset) { if let p = store.presets.first(where: { $0.id == selectedPreset }) { apply(p) } }
                     }
                     Picker("Filament profile", selection: $filament) {
-                        ForEach(Array(Set([PrintView.profile(for: material), filament] + profiles.filter {
+                        ForEach(Array(Set([PrintView.profile(for: material), filament] + store.customFilaments.map(\.name) + profiles.filter {
                             $0.uppercased().contains(material.uppercased()) && ($0.contains("@BBL X1C") || $0.contains("@BBL \(profileSuffix)"))
                         })).sorted(), id: \.self) { Text($0.replacingOccurrences(of: " @BBL X1C", with: "")).tag($0) }
+                    }
+                    if let custom = store.customFilaments.first(where: { $0.name == filament }) {
+                        Text("Custom profile: \(custom.filename)\(custom.parent.isEmpty ? "" : " · inherits \(custom.parent)")").font(.caption)
+                        if !custom.matches(store.activePrinter?.machine ?? "") { Text("This profile does not list the selected printer as compatible.").font(.caption).foregroundStyle(.orange) }
+                        Text("App build plate: \(bedType)").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Button("Import filament profile") { importingProfile = true }.buttonStyle(.bordered)
+                    if !advanced.isEmpty || layerHeight > 0 || infill > 0 || supportsOn {
+                        Text("App overrides: \(advanced.keys.sorted().joined(separator: ", "))\(layerHeight > 0 ? " layer height" : "")\(infill > 0 ? " infill" : "")\(supportsOn ? " supports" : "")").font(.caption).foregroundStyle(.secondary)
                     }
                     if !store.scopedInventory.spools.isEmpty {
                         Picker("Library filament", selection: Binding(get: { selectedSpool },
@@ -318,7 +328,12 @@ struct ImportView: View {
                         }.buttonStyle(.bordered)
                     }
                     Button("Export filament profile") { Task {
-                        do { if let p = store.proxy { profileDocument = BackupFile(data: try await p.profile(kind: "filament", name: filament)); exportingProfile = true } }
+                        do {
+                            if let custom = store.customFilaments.first(where: { $0.name == filament }) {
+                                profileDocument = BackupFile(data: try JSONEncoder().encode(custom.data))
+                            } else if let p = store.proxy { profileDocument = BackupFile(data: try await p.profile(kind: "filament", name: filament)) }
+                            exportingProfile = profileDocument != nil
+                        }
                         catch { status = error.localizedDescription }
                     } }.buttonStyle(.bordered)
                     SliceOptionsEditor(layerHeight: $layerHeight, infill: $infill, supportsOn: $supportsOn, supports: $supports)
@@ -417,6 +432,17 @@ struct ImportView: View {
         .navigationTitle(downloaded ? "Print" : "Import")
         .sheet(isPresented: $saving) { PresetSheet(preset: preset) }
         .fileExporter(isPresented: $exportingProfile, document: profileDocument, contentType: .json, defaultFilename: "LANtern-filament-profile") { _ in }
+        .fileImporter(isPresented: $importingProfile, allowedContentTypes: [.json]) { result in
+            if case .success(let url) = result {
+                let scoped = url.startAccessingSecurityScopedResource(); defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                do {
+                    let custom = try CustomFilament.parse(Data(contentsOf: url), filename: url.lastPathComponent)
+                    if let i = store.customFilaments.firstIndex(where: { $0.name == custom.name }) { store.customFilaments[i] = custom }
+                    else { store.customFilaments.append(custom) }
+                    filament = custom.name
+                } catch { status = error.localizedDescription }
+            }
+        }
         .sheet(isPresented: $transforming) {
             if let file { TransformView(file: file) { data in
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent("lantern-\(UUID().uuidString).3mf")
@@ -559,7 +585,8 @@ struct ImportView: View {
                                                 supports: supportsOn ? supports : nil,
                                                 bedType: bedType,
                                                 colors: paintCount > 1 ? palette.prefix(paintCount).map { "#\($0)" } : nil,
-                                                machine: store.activePrinter?.machine, advanced: advanced.isEmpty ? nil : advanced)
+                                                machine: store.activePrinter?.machine, advanced: advanced.isEmpty ? nil : advanced,
+                                                customFilament: store.customFilaments.first(where: { $0.name == filament })?.data)
             var j = try await proxy.importFile(name: painted == nil ? name : "painted.3mf", data: data,
                                                filaments: (0..<max(1, paintCount)).map { _ in filament },
                                                options: opts, title: model?.title ?? "", member: member,

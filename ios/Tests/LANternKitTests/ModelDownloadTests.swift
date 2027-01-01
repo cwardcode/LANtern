@@ -47,4 +47,13 @@ final class ModelDownloadTests: XCTestCase {
         XCTAssertEqual(stats.finished, 1); XCTAssertEqual(stats.hours, 1, accuracy: 0.01)
         XCTAssertEqual(stats.estimatedHours, 0.5, accuracy: 0.01); XCTAssertEqual(stats.rate, 1)
     }
+
+    func testCustomFilamentAndSearchCache() throws {
+        let data = Data(#"{"name":"My PLA","inherits":"Bambu PLA Basic","filament_type":["PLA"],"compatible_printers":["Bambu Lab X1 Carbon"],"nozzle_temperature":[220]}"#.utf8)
+        let profile = try CustomFilament.parse(data, filename: "my.json")
+        XCTAssertEqual(profile.parent, "Bambu PLA Basic")
+        XCTAssertTrue(profile.matches("Bambu Lab X1 Carbon 0.4 nozzle"))
+        XCTAssertFalse(profile.matches("Bambu Lab A1"))
+        XCTAssertEqual(SearchCache.key("Cube", "popular", false), SearchCache.key("cube", "popular", false))
+    }
 }

@@ -40,4 +40,7 @@ async def lookup(attr: int, code: int) -> dict:
     except Exception:
         text = None
     return {"ecode": ecode(attr, code), "message": text or "No description available offline.",
-            "wiki": wiki_url(attr, code)}
+            "wiki": wiki_url(attr, code),
+            "steps": ["Read the printer touchscreen and exact HMS code.", "Check the linked Bambu guide before taking action.",
+                      "If the printer is hot or moving, wait for a safe state before inspection.",
+                      "Record what you checked; LANtern does not diagnose the hardware cause."]}

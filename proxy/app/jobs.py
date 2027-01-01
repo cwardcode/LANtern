@@ -128,18 +128,18 @@ def _is_sliced(path: Path) -> bool:
 
 
 def cache_key(src: Path, machine: str, process: str, filaments: list[str], overrides: dict,
-              plate: int = 1, arrange: bool = False, colors: list[str] | None = None) -> str:
+              plate: int = 1, arrange: bool = False, colors: list[str] | None = None, custom_filament: dict | None = None) -> str:
     h = hashlib.sha256()
     with src.open("rb") as f:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
-    h.update(json.dumps([SLICE_VERSION, machine, process, filaments, overrides, plate, arrange, colors], sort_keys=True).encode())
+    h.update(json.dumps([SLICE_VERSION, machine, process, filaments, overrides, plate, arrange, colors, custom_filament], sort_keys=True).encode())
     return h.hexdigest()
 
 
 async def run(job: Job, provider: str | None, model_id: str, file_id: str, file_name: str,
               machine: str, process: str, filaments: list[str], overrides: dict | None = None,
-              src: Path | None = None, plate: int = 1, arrange: bool = False, colors: list[str] | None = None):
+              src: Path | None = None, plate: int = 1, arrange: bool = False, colors: list[str] | None = None, custom_filament: dict | None = None):
     """Fetch the model (unless `src` is already on disk), slice it, and record the result."""
     overrides = overrides or {}
     try:
@@ -165,7 +165,7 @@ async def run(job: Job, provider: str | None, model_id: str, file_id: str, file_
             job.result = job.dir / "result.gcode.3mf"
             shutil.copy(src, job.result)
         else:
-            cached = config.DATA_DIR / "cache" / f"{cache_key(src, machine, process, filaments, overrides, plate, arrange, colors)}.gcode.3mf"
+            cached = config.DATA_DIR / "cache" / f"{cache_key(src, machine, process, filaments, overrides, plate, arrange, colors, custom_filament)}.gcode.3mf"
             job.result = job.dir / "result.gcode.3mf"
             if cached.exists():
                 shutil.copy(cached, job.result)
@@ -175,7 +175,10 @@ async def run(job: Job, provider: str | None, model_id: str, file_id: str, file_
                 persist(job)
                 await asyncio.to_thread(_SLICER_SLOTS.acquire)
                 try:
-                    if colors:
+                    if custom_filament:
+                        job.result = await slicer.slice_model(src, job.dir, machine, process, filaments, overrides,
+                                                              plate, arrange, colors, custom_filament)
+                    elif colors:
                         job.result = await slicer.slice_model(src, job.dir, machine, process, filaments, overrides,
                                                               plate, arrange, colors)
                     else:

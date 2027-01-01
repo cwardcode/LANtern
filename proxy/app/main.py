@@ -217,6 +217,7 @@ class JobRequest(BaseModel):
     arrange: bool = False
     colors: list[str] = Field(default_factory=list)
     advanced: dict = Field(default_factory=dict)
+    custom_filament: dict | None = None
 
 
 @app.post("/api/jobs", dependencies=[Depends(auth)])
@@ -226,13 +227,16 @@ async def create_job(req: JobRequest):
     if len(req.colors) > 4 or req.colors and len(req.colors) != len(req.filaments) or any(not re.fullmatch(r"#[0-9a-fA-F]{6}", c) for c in req.colors):
         raise HTTPException(422, "Provide one #RRGGBB colour per filament (up to four).")
     req.process = profiles.machine_process(req.machine, req.process)
-    req.filaments = [profiles.machine_filament(req.machine, f) for f in req.filaments]
+    if req.custom_filament:
+        try: req.custom_filament = profiles.custom(req.custom_filament)
+        except (ValueError, KeyError) as e: raise HTTPException(422, str(e)) from e
+    req.filaments = [f if req.custom_filament and f == req.custom_filament.get("name") else profiles.machine_filament(req.machine, f) for f in req.filaments]
     job = jobs.create(req.title, req.filaments)
     overrides = slicer.process_overrides(req.layer_height, req.infill, req.supports, req.walls, req.bed_type)
     try: overrides.update(slicer.advanced_overrides(req.advanced))
     except ValueError as e: raise HTTPException(422, str(e)) from e
     jobs.start(job, req.provider, req.model_id, req.file_id, req.file_name, req.machine, req.process,
-               req.filaments, overrides, plate=req.plate, arrange=req.arrange, colors=req.colors)
+               req.filaments, overrides, plate=req.plate, arrange=req.arrange, colors=req.colors, custom_filament=req.custom_filament)
     return _view(job)
 
 
@@ -571,12 +575,16 @@ async def import_job(request: Request, filename: str, title: str = "", machine: 
                      process: str = config.DEFAULT_PROCESS, filaments: str = config.DEFAULT_FILAMENT,
                      layer_height: float | None = None, infill: int | None = None,
                      supports: bool | None = None, walls: int | None = None, member: str = "", bed_type: str | None = None,
-                     plate: int = Query(1, ge=1, le=36), arrange: bool = False, colors: str = "", advanced: str = ""):
+                     plate: int = Query(1, ge=1, le=36), arrange: bool = False, colors: str = "", advanced: str = "", custom_filament: str = ""):
     """Slice a file the user already has (e.g. downloaded from MakerWorld); the raw file is the request body."""
     filename, body = await _model_upload(request, filename, member)
     fl = [f for f in filaments.split(",") if f]
     process = profiles.machine_process(machine, process)
-    fl = [profiles.machine_filament(machine, f) for f in fl]
+    custom = None
+    if custom_filament:
+        try: custom = profiles.custom(json.loads(custom_filament))
+        except (ValueError, KeyError, TypeError) as e: raise HTTPException(422, str(e)) from e
+    fl = [f if custom and f == custom.get("name") else profiles.machine_filament(machine, f) for f in fl]
     job = jobs.create(title or Path(filename).stem, fl)
     job.dir.mkdir(parents=True, exist_ok=True)
     src = job.dir / jobs._safe(filename)
@@ -589,7 +597,7 @@ async def import_job(request: Request, filename: str, title: str = "", machine: 
     if any(not re.fullmatch(r"#[0-9a-fA-F]{6}", c) for c in colors_list) or len(colors_list) > 4 or colors_list and len(colors_list) != len(fl):
         raise HTTPException(422, "Provide one #RRGGBB colour per filament (up to four).")
     jobs.start(job, None, "", "", filename, machine, process, fl, overrides,
-               src=src, plate=plate, arrange=arrange, colors=colors_list)
+               src=src, plate=plate, arrange=arrange, colors=colors_list, custom_filament=custom)
     return _view(job)
 
 

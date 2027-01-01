@@ -44,14 +44,19 @@ def sanitize_3mf(model: Path, dest: Path) -> Path:
 
 
 async def slice_model(model: Path, outdir: Path, machine: str, process: str, filaments: list[str],
-                      overrides: dict | None = None, plate: int = 1, arrange: bool = False, colors: list[str] | None = None) -> Path:
+                      overrides: dict | None = None, plate: int = 1, arrange: bool = False, colors: list[str] | None = None,
+                      custom_filament: dict | None = None) -> Path:
     """Slice an STL/3MF/STEP with OrcaSlicer's CLI and return the .gcode.3mf path."""
     work = outdir / "profiles"
     work.mkdir(parents=True, exist_ok=True)
     try:
         m = profiles.write_flat("machine", machine, work / "machine.json")
         p = profiles.write_flat("process", process, work / "process.json", overrides)
-        fl = [profiles.write_flat("filament", f, work / f"filament{i}.json") for i, f in enumerate(filaments)]
+        fl = []
+        for i, f in enumerate(filaments):
+            if custom_filament and f == custom_filament.get("name"):
+                dest = work / f"filament{i}.json"; dest.write_text(json.dumps(profiles.custom(custom_filament))); fl.append(dest)
+            else: fl.append(profiles.write_flat("filament", f, work / f"filament{i}.json"))
     except KeyError as e:
         raise SliceError(str(e)) from e
 

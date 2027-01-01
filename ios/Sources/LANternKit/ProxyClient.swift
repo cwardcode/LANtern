@@ -261,10 +261,12 @@ public struct ProxyClient: Sendable {
         public var colors: [String]?
         public var machine: String?
         public var advanced: [String: String]?
+        public var customFilament: [String: ProfileValue]?
         public init(layerHeight: Double? = nil, infill: Int? = nil, supports: Bool? = nil, walls: Int? = nil,
-                    bedType: String? = nil, colors: [String]? = nil, machine: String? = nil, advanced: [String: String]? = nil) {
+                    bedType: String? = nil, colors: [String]? = nil, machine: String? = nil, advanced: [String: String]? = nil, customFilament: [String: ProfileValue]? = nil) {
             self.layerHeight = layerHeight; self.infill = infill; self.supports = supports; self.walls = walls
             self.bedType = bedType; self.colors = colors; self.machine = machine; self.advanced = advanced
+            self.customFilament = customFilament
         }
     }
 
@@ -279,6 +281,7 @@ public struct ProxyClient: Sendable {
         let colors: [String]?
         let machine: String?
         let advanced: [String: String]?
+        let custom_filament: [String: ProfileValue]?
     }
 
     public func createJob(model: ModelSummary, file: ModelFile, filaments: [String],
@@ -287,7 +290,7 @@ public struct ProxyClient: Sendable {
                            file_name: file.name, title: model.title, filaments: filaments,
                            layer_height: options.layerHeight, infill: options.infill,
                            supports: options.supports, walls: options.walls,
-                           bed_type: options.bedType, colors: options.colors, machine: options.machine ?? "Bambu Lab X1 Carbon 0.4 nozzle", advanced: options.advanced)
+                           bed_type: options.bedType, colors: options.colors, machine: options.machine ?? "Bambu Lab X1 Carbon 0.4 nozzle", advanced: options.advanced, custom_filament: options.customFilament)
         return try JSONDecoder().decode(SliceJob.self, from: try await request("api/jobs", method: "POST", body: body))
     }
 
@@ -305,6 +308,7 @@ public struct ProxyClient: Sendable {
         if let colors = options.colors { q.append(.init(name: "colors", value: colors.joined(separator: ","))) }
         if let machine = options.machine { q.append(.init(name: "machine", value: machine)) }
         if let advanced = options.advanced { q.append(.init(name: "advanced", value: String(decoding: try JSONEncoder().encode(advanced), as: UTF8.self))) }
+        if let custom = options.customFilament { q.append(.init(name: "custom_filament", value: String(decoding: try JSONEncoder().encode(custom), as: UTF8.self))) }
         if !title.isEmpty { q.append(.init(name: "title", value: title)) }
         if !member.isEmpty { q.append(.init(name: "member", value: member)) }
         if plate != 1 { q.append(.init(name: "plate", value: String(plate))) }
@@ -562,6 +566,7 @@ public struct ProxyClient: Sendable {
         public let ecode: String
         public let message: String
         public let wiki: String
+        public let steps: [String]?
     }
 
     public func hms(attr: Int, code: Int) async throws -> HMSInfo {

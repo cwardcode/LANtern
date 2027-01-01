@@ -18,6 +18,8 @@ LANtern is designed for Bambu printers in **LAN-only mode with Developer Mode on
 | Mesh validation / repair | Software-tested; removes degenerate triangles only, not a guarantee that a model is watertight |
 | First-layer review / offline reprint | Manual review and cached metadata; offline reprint cannot verify SD file existence |
 | Watch companion / iPad | Watch sources are read-only and optional; iPad uses an adaptive sidebar on supported iOS versions |
+| Custom filament profiles / calibration history | Software-tested; custom profiles are sent per slice; calibration requests are not proof of completion |
+| HMS guidance / offline search | Guidance is generic and links to Bambu; offline search uses cached metadata and thumbnails, not live availability |
 
 ## Safety
 

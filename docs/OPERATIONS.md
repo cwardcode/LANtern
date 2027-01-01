@@ -50,3 +50,5 @@ The named volume `lantern-data` holds printer certificate pins, APNs tokens/key,
 Protected endpoints require `Authorization: Bearer TOKEN`. The app may send a token query parameter only for browser/image URLs that cannot set headers. Do not expose port 8787 publicly. Printer telemetry and journal endpoints are read-only; camera capture failures do not block printing.
 
 Mesh validation and repair are available at authenticated `POST /api/models/validate` and `POST /api/models/repair`. They do not send printer commands. The optional room sensor is read directly from a user-configured HTTP endpoint; its token is stored in the phone Keychain, not in backups.
+
+Custom filament data is accepted per slicing job (`custom_filament`) and is not stored globally on the proxy. Profiles are validated for filament settings and resolved inheritance; printer compatibility is flagged in the app. HMS lookup returns generic safe guidance plus the Bambu link.

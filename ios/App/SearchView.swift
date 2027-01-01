@@ -14,6 +14,7 @@ struct SearchView: View {
     @State private var favoritesOnly = false
     @State private var site: BrowserSite?
     @State private var downloads = false
+    @State private var cached = false
 
     private let columns = [GridItem(.adaptive(minimum: 160), spacing: 12)]
 
@@ -37,6 +38,7 @@ struct SearchView: View {
                 if let error {
                     Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).padding()
                 }
+                if cached { Label("Offline cache · results may be out of date", systemImage: "clock.arrow.circlepath").font(.caption).foregroundStyle(.orange) }
                 LazyVGrid(columns: columns, spacing: 12) {
                     ForEach(favoritesOnly ? store.library.favorites : results, id: \.marketplaceIdentity) { m in
                         NavigationLink(value: m) { tile(m) }.buttonStyle(.plain)
@@ -84,8 +86,9 @@ struct SearchView: View {
 
     func tile(_ m: ModelSummary) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            AsyncImage(url: m.thumbnail.flatMap(URL.init)) { $0.resizable().scaledToFill() } placeholder: {
-                Color.gray.opacity(0.15)
+            Group {
+                if let data = store.cachedThumbnail(m), let image = UIImage(data: data) { Image(uiImage: image).resizable().scaledToFill() }
+                else { AsyncImage(url: m.thumbnail.flatMap(URL.init)) { $0.resizable().scaledToFill() } placeholder: { Color.gray.opacity(0.15) } }
             }
             .frame(height: 140).clipped()
             .overlay(alignment: .topTrailing) {
@@ -128,11 +131,13 @@ struct SearchView: View {
         guard let proxy = store.proxy else { return }
         loading = true
         error = nil
+        cached = false
         defer { loading = false }
         let effective = query.isEmpty && sort == .relevant ? ProxyClient.Sort.popular : sort
         do {
             let result = try await proxy.searchWithWarnings(query, page: page, sort: effective, nsfw: store.showNSFW)
             let batch = result.models
+            store.cacheSearch(query, effective.rawValue, store.showNSFW, batch)
             let known = Set(results.map(\.marketplaceIdentity))
             results += batch.filter { !known.contains($0.marketplaceIdentity) }
             canLoadMore = !batch.isEmpty
@@ -141,7 +146,10 @@ struct SearchView: View {
         } catch where error.isCancellation {
             page = max(1, page - 1)
         } catch {
-            self.error = error.localizedDescription
+            if let cache = store.cachedSearch(query, effective.rawValue, store.showNSFW) {
+                results = cache.models; cached = true; canLoadMore = false
+                self.error = "Marketplace unavailable; showing cached results."
+            } else { self.error = error.localizedDescription }
         }
     }
 }

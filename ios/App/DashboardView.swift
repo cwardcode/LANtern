@@ -12,6 +12,7 @@ struct DashboardView: View {
     @State private var setup = false
     @State private var recovery: PrintRecord?
     @State private var firstLayer: PrintRecord?
+    @State private var hmsHistory = false
 
     enum TempTarget: String, Identifiable {
         case nozzle, bed
@@ -105,6 +106,7 @@ struct DashboardView: View {
             .sheet(isPresented: $setup) { SettingsView() }
             .sheet(item: $recovery) { record in NavigationStack { RecoveryView(record: record) } }
             .sheet(item: $firstLayer) { record in NavigationStack { FirstLayerView(record: record) } }
+            .sheet(isPresented: $hmsHistory) { NavigationStack { HMSHistoryView() } }
             .task {
                 if !store.connected { store.connect() }; store.connectAll()
                 #if DEBUG
@@ -284,6 +286,7 @@ struct DashboardView: View {
     var alertsCard: some View {
         Card(title: "Alerts", icon: "exclamationmark.triangle.fill") {
             ForEach(s.hms.indices, id: \.self) { i in HMSRow(entry: s.hms[i]) }
+            Button("Alert history") { hmsHistory = true }.buttonStyle(.bordered)
         }
     }
 }
@@ -294,6 +297,7 @@ private struct HMSRow: View {
     let entry: HMSEntry
     @State private var info: ProxyClient.HMSInfo?
     @State private var lookupFailed = false
+    @State private var guidance = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -309,7 +313,22 @@ private struct HMSRow: View {
                     Link(String(format: "HMS %08X_%08X", entry.attr, entry.code), destination: url).font(.caption.monospaced())
                 }
             }
+            Button("What to check") { guidance = true }.font(.caption)
         }
+        .sheet(isPresented: $guidance) { NavigationStack {
+            List {
+                Section("Guidance") {
+                    ForEach(info?.steps ?? ["Read the printer touchscreen and exact HMS code.", "Check the Bambu guide before taking action.", "Wait for a safe state before inspection."], id: \.self) { Text($0) }
+                }
+                Section("Notes") {
+                    if let record = store.hmsHistory.first(where: { $0.printer == store.selectedPrinter && $0.attr == entry.attr && $0.code == entry.code }) {
+                        TextField("What did you check?", text: Binding(get: { record.notes }, set: { value in
+                            if let i = store.hmsHistory.firstIndex(where: { $0.id == record.id }) { store.hmsHistory[i].notes = value }
+                        }))
+                    }
+                }
+            }.navigationTitle("HMS guidance")
+        } }
         .task {
             do { info = try await store.proxy?.hms(attr: entry.attr, code: entry.code); lookupFailed = info == nil }
             catch where error.isCancellation {}

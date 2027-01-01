@@ -209,7 +209,8 @@ public struct PrinterStatus: Equatable, Sendable {
            let l = lights.first(where: { $0["node"] as? String == "chamber_light" }) {
             chamberLight = (l["mode"] as? String) == "on"
         }
-        if let list = p["hms"] as? [[String: Any]] {
+        if let raw = p["hms"] as? [Any], raw.isEmpty { hms = [] }
+        else if let list = p["hms"] as? [[String: Any]] {
             hms = list.compactMap {
                 guard let a = Self.int($0["attr"]), let c = Self.int($0["code"]) else { return nil }
                 return HMSEntry(attr: a, code: c)

@@ -60,6 +60,10 @@ final class AppStore: ObservableObject {
     } }
     @Published var sensorReadings: [UUID: SensorReading] = [:]
     @Published var revisions: [ModelRevision] = [] { didSet { persist(JSONFile<[ModelRevision]>(Self.docs.appendingPathComponent("revisions.json")), revisions) } }
+    @Published var customFilaments: [CustomFilament] = [] { didSet { persist(JSONFile<[CustomFilament]>(Self.docs.appendingPathComponent("custom-filaments.json")), customFilaments) } }
+    @Published var calibrations: [CalibrationEntry] = [] { didSet { persist(JSONFile<[CalibrationEntry]>(Self.docs.appendingPathComponent("calibrations.json")), calibrations) } }
+    @Published var hmsHistory: [HMSRecord] = [] { didSet { persist(JSONFile<[HMSRecord]>(Self.docs.appendingPathComponent("hms-history.json")), hmsHistory) } }
+    @Published var searchCache: [SearchCache] = [] { didSet { persist(JSONFile<[SearchCache]>(Self.docs.appendingPathComponent("search-cache.json")), searchCache) } }
     @Published var serviceChecks: [String: Date] = [:]
     @Published var serviceFailures: [String: String] = [:]
     @Published var proxyTelemetry: [UUID: ProxyClient.PrinterTelemetry] = [:]
@@ -154,6 +158,10 @@ final class AppStore: ObservableObject {
         alertSettings = read(JSONFile<[UUID: AlertSettings]>(Self.docs.appendingPathComponent("alerts.json")), [:])
         sensors = read(JSONFile<[UUID: SensorSettings]>(Self.docs.appendingPathComponent("sensors.json")), [:])
         revisions = read(JSONFile<[ModelRevision]>(Self.docs.appendingPathComponent("revisions.json")), [])
+        customFilaments = read(JSONFile<[CustomFilament]>(Self.docs.appendingPathComponent("custom-filaments.json")), [])
+        calibrations = read(JSONFile<[CalibrationEntry]>(Self.docs.appendingPathComponent("calibrations.json")), [])
+        hmsHistory = read(JSONFile<[HMSRecord]>(Self.docs.appendingPathComponent("hms-history.json")), [])
+        searchCache = read(JSONFile<[SearchCache]>(Self.docs.appendingPathComponent("search-cache.json")), [])
         downloads = read(JSONFile<[ModelDownloadItem]>(downloadFile), [])
         for i in downloads.indices where downloads[i].state == .downloading {
             downloads[i].state = .failed
@@ -442,6 +450,73 @@ final class AppStore: ObservableObject {
         revisions.insert(revision, at: 0)
     }
 
+    func trackHMS(_ printer: UUID, _ entries: [HMSEntry]) {
+        for entry in entries {
+            if let i = hmsHistory.firstIndex(where: { $0.printer == printer && $0.attr == entry.attr && $0.code == entry.code }) {
+                if hmsHistory[i].cleared != nil { hmsHistory[i].occurrences += 1; hmsHistory[i].cleared = nil }
+                hmsHistory[i].last = Date()
+            } else { hmsHistory.insert(HMSRecord(printer: printer, attr: entry.attr, code: entry.code), at: 0) }
+        }
+        for i in hmsHistory.indices where hmsHistory[i].printer == printer && hmsHistory[i].cleared == nil &&
+            !entries.contains(where: { $0.attr == hmsHistory[i].attr && $0.code == hmsHistory[i].code }) {
+            hmsHistory[i].cleared = Date()
+        }
+    }
+
+    func recordCalibration(_ name: String, result: String, notes: String = "") {
+        guard let printer = selectedPrinter else { return }
+        var entry = CalibrationEntry(printer: printer, name: name, result: result); entry.notes = notes
+        calibrations.insert(entry, at: 0)
+    }
+
+    func cacheSearch(_ query: String, _ sort: String, _ nsfw: Bool, _ models: [ModelSummary]) {
+        guard !models.isEmpty else { return }
+        let key = SearchCache.key(query, sort, nsfw)
+        searchCache.removeAll { $0.key == key }
+        searchCache.insert(SearchCache(key: key, models: models), at: 0)
+        if searchCache.count > 20 { searchCache.removeLast(searchCache.count - 20) }
+        for model in models.prefix(30) { cacheThumbnail(model) }
+    }
+
+    func cachedSearch(_ query: String, _ sort: String, _ nsfw: Bool) -> SearchCache? {
+        let key = SearchCache.key(query, sort, nsfw)
+        if let exact = searchCache.first(where: { $0.key == key && Date().timeIntervalSince($0.date) < 604800 }) { return exact }
+        guard !query.isEmpty else { return nil }
+        let models = searchCache.filter { Date().timeIntervalSince($0.date) < 604800 }.flatMap(\.models)
+            .filter { ($0.title + " " + ($0.author ?? "")).localizedCaseInsensitiveContains(query) && (nsfw || !$0.nsfw) }
+        var seen = Set<String>(); let unique = models.filter { seen.insert($0.marketplaceIdentity).inserted }
+        return unique.isEmpty ? nil : SearchCache(key: key, models: unique)
+    }
+
+    private func thumbnailURL(_ model: ModelSummary) -> URL {
+        let hash = SHA256.hash(data: Data(model.marketplaceIdentity.utf8)).map { String(format: "%02x", $0) }.joined()
+        return Self.docs.appendingPathComponent("search-thumbnails").appendingPathComponent(hash)
+    }
+
+    func cachedThumbnail(_ model: ModelSummary) -> Data? { try? Data(contentsOf: thumbnailURL(model)) }
+
+    private func cacheThumbnail(_ model: ModelSummary) {
+        guard let raw = model.thumbnail, let url = URL(string: raw), ["http","https"].contains(url.scheme?.lowercased() ?? ""),
+              cachedThumbnail(model) == nil else { return }
+        Task {
+            guard let (data, response) = try? await URLSession.shared.data(from: url),
+                  let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode), data.count <= 2_000_000 else { return }
+            let dir = Self.docs.appendingPathComponent("search-thumbnails")
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let target = thumbnailURL(model)
+            try? data.write(to: target, options: .atomic)
+            if let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.contentModificationDateKey]),
+               files.count > 100 {
+                let old = files.sorted {
+                    let a = (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                    let b = (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+                    return a < b
+                }
+                for file in old.prefix(files.count - 100) { try? FileManager.default.removeItem(at: file) }
+            }
+        }
+    }
+
     func importSharedFiles() {
         if let pasteboard = UIPasteboard(name: UIPasteboard.Name("com.cwardcode.lantern.import"), create: false) {
             for item in pasteboard.items {
@@ -637,6 +712,9 @@ final class AppStore: ObservableObject {
                 let before = self.snapshots[id]?.status.gcodeState ?? "IDLE"
                 var state = self.snapshots[id]?.status ?? PrinterStatus()
                 state.apply(report: obj)
+                if let p = obj["print"] as? [String: Any], p["hms"] is [Any] {
+                    self.trackHMS(id, state.hms)
+                }
                 let trays = PrinterStatus.reportedTrays(obj)
                 if !trays.isEmpty { self.inventory.syncDetected(trays, printer: id) }
                 if let p = obj["print"] as? [String: Any], p["vt_tray"] != nil, let external = state.externalSpool {
