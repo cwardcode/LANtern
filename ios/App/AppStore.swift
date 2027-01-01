@@ -176,6 +176,16 @@ final class AppStore: ObservableObject {
             bundles.first { $0.title == record.title }
     }
 
+    func saveRecipe(_ record: PrintRecord, recipe: String) {
+        var entry = bundle(for: record) ?? ModelBundle(model: record.modelID.flatMap { id in
+            models.first { "local:\($0.id.uuidString)" == id }?.id
+        } ?? UUID())
+        entry.recipe = recipe
+        if let model = record.modelID, !model.hasPrefix("local:") { entry.marketplace = model }
+        entry.title = record.title
+        saveBundle(entry)
+    }
+
     func recordAMS(_ printer: UUID, _ report: [String: Any]) {
         guard let root = (report["print"] as? [String: Any])?["ams"] as? [String: Any],
               let units = root["ams"] as? [[String: Any]] else { return }

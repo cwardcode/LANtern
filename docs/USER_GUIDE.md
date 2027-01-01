@@ -82,7 +82,7 @@ LANtern supports VoiceOver labels for primary actions, text-based states alongsi
 - **Retry safety:** failed, stopped and unconfirmed records show file verification and checksum changes, and require explicit retry confirmation.
 - **Cost report:** Files → Analytics → **Cost report** groups by model or material and labels estimates versus recorded duration.
 - **Saved history filters:** save a filter name and reopen it from History → Filters; swipe to delete saved filters. Groups lists model titles for quick filtering.
-- **Known-good recipes:** model bundles can store setup notes; failure investigation shows those notes and the known-good baseline when available. **Use baseline settings** opens reprint review without starting a print.
+- **Known-good recipes:** model bundles can store setup notes. History → swipe → **Recipe** edits reusable instructions for local and marketplace prints; failure investigation shows them and the known-good baseline when available. **Use baseline settings** opens reprint review without starting a print.
 - **Dashboard idle state:** when no job name is reported, stale completion, ETA and layer details are hidden. A named completed job still shows 100%.
 - **Known-good comparison:** set a baseline from a finished print, including older prints without a model ID. Comparisons select it automatically for matching attempts.
 - **AMS confidence:** spool details distinguish manual weights, AMS-reported estimates and local usage estimates. They do not imply a scale measurement.

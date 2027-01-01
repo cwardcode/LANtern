@@ -15,6 +15,7 @@ struct HistoryView: View {
     @State private var filter = HistoryFilter()
     @State private var filters = false
     @State private var group = false
+    @State private var recipe: PrintRecord?
 
     var filtered: [PrintRecord] {
         let source = filter.printer == nil ? store.history : store.library.history
@@ -66,6 +67,7 @@ struct HistoryView: View {
                         Button("Reuse settings") { reprinting = r }.tint(.accentGreen)
                     }
                     Button("Notes") { note = r }
+                    Button("Recipe") { recipe = r }
                     if r.state == .failed || r.state == .stopped || r.state == .unconfirmed { Button("Why?") { investigation = r }.tint(.orange).accessibilityLabel("Investigate why this print failed") }
                     if r.state == .finished { Button("Set baseline") { store.setBaseline(r) } }
                     if r.recoveryNote != nil || r.state == .unconfirmed || r.state == .failed || r.state == .paused {
@@ -88,6 +90,7 @@ struct HistoryView: View {
         .sheet(item: $reprinting) { ReprintSheet(record: $0) }
         .sheet(item: $usageRecord) { UsageSheet(record: $0) }
         .sheet(item: $note) { record in PrintNotesView(record: record) }
+        .sheet(item: $recipe) { record in RecipeEditorView(record: record) }
         .sheet(item: $recovery) { record in NavigationStack { RecoveryView(record: record) } }
         .searchable(text: $filter.query, prompt: "Search prints and notes")
         .toolbar {
