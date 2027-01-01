@@ -76,7 +76,7 @@ final class ModelDownloadTests: XCTestCase {
         XCTAssertEqual(copy, preset)
         var spool = Spool(name: "PLA", material: "PLA", colorHex: "FFFFFF")
         XCTAssertEqual(spool.weightConfidence, "Unverified estimate")
-        spool.weightSource = "RFID"; XCTAssertTrue(spool.weightConfidence.contains("RFID"))
+        spool.weightSource = "RFID"; XCTAssertTrue(spool.weightConfidence.contains("AMS-reported"))
         spool.manualWeight = true; XCTAssertEqual(spool.weightConfidence, "Manual weight")
     }
 }

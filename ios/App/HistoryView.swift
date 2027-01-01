@@ -38,6 +38,8 @@ struct HistoryView: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .comfortableTap()
+                .accessibilityLabel("\(r.title), \(r.stateLabel)")
                 .swipeActions {
                     if r.state == .failed || r.state == .stopped || r.state == .unconfirmed {
                         Button("Usage") { usageRecord = r }.tint(.orange)
@@ -50,7 +52,7 @@ struct HistoryView: View {
                     }
                     Button("Notes") { note = r }
                     if r.state == .failed || r.state == .stopped || r.state == .unconfirmed { Button("Why?") { investigation = r }.tint(.orange).accessibilityLabel("Investigate why this print failed") }
-                    if r.state == .finished && r.modelID != nil { Button("Set baseline") { store.setBaseline(r) } }
+                    if r.state == .finished { Button("Set baseline") { store.setBaseline(r) } }
                     if r.recoveryNote != nil || r.state == .unconfirmed || r.state == .failed || r.state == .paused {
                         Button("Recovery") { recovery = r }.tint(.orange)
                     }

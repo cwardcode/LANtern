@@ -38,6 +38,7 @@ public struct ModelBundle: Codable, Identifiable, Sendable {
     public var links: [String] = []
     public var baseline: UUID?
     public var marketplace: String?
+    public var title: String?
     public init(model: UUID) { self.model = model }
 }
 

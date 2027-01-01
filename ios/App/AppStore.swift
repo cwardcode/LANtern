@@ -144,7 +144,13 @@ final class AppStore: ObservableObject {
     }
 
     func setBaseline(_ record: PrintRecord) {
-        guard record.state == .finished, let modelID = record.modelID else { return }
+        guard record.state == .finished else { return }
+        guard let modelID = record.modelID else {
+            var entry = bundles.first { $0.title == record.title } ?? ModelBundle(model: UUID())
+            entry.title = record.title; entry.baseline = record.id
+            if let i = bundles.firstIndex(where: { $0.id == entry.id }) { bundles[i] = entry } else { bundles.append(entry) }
+            return
+        }
         if let model = models.first(where: { modelID == "local:\($0.id.uuidString)" }) {
             var bundle = bundle(model); bundle.baseline = record.id; saveBundle(bundle)
         } else {
@@ -155,8 +161,8 @@ final class AppStore: ObservableObject {
     }
 
     func baseline(for record: PrintRecord) -> PrintRecord? {
-        guard let model = record.modelID else { return nil }
-        let bundle = bundles.first { $0.marketplace == model || "local:\($0.model.uuidString)" == model }
+        let bundle = record.modelID.flatMap { model in bundles.first { $0.marketplace == model || "local:\($0.model.uuidString)" == model } } ??
+            bundles.first { $0.title == record.title }
         return bundle?.baseline.flatMap { id in library.history.first { $0.id == id } }
     }
 

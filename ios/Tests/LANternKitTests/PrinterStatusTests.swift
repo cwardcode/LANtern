@@ -27,6 +27,16 @@ final class PrinterStatusTests: XCTestCase {
         status.apply(report: ["print": ["subtask_name": ""]])
         XCTAssertNil(status.displayedPercent)
     }
+
+    func testNoJobHidesETAAndLayersEvenWhenPrinterRetainsThem() {
+        var status = PrinterStatus()
+        status.apply(report: ["print": ["gcode_state": "FINISH", "mc_percent": 100, "mc_remaining_time": 20, "layer_num": 10, "total_layer_num": 10, "subtask_name": ""]])
+        XCTAssertNil(status.displayedRemainingMinutes)
+        XCTAssertNil(status.displayedLayers)
+        status.apply(report: ["print": ["subtask_name": "Cube"]])
+        XCTAssertEqual(status.displayedRemainingMinutes, 20)
+        XCTAssertEqual(status.displayedLayers, "Layer 10 of 10")
+    }
     func testPrinterTopicValidationAndTelemetryAges() {
         XCTAssertEqual(PrinterTopic.serial("device/ABC-123/report"), "ABC-123")
         XCTAssertNil(PrinterTopic.serial("device/+/report"))

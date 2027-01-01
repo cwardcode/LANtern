@@ -201,13 +201,13 @@ struct DashboardView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(s.jobName.isEmpty ? "No active job" : s.jobName).font(.headline).lineLimit(2)
                     if let stage = s.stageName { Text(stage).font(.subheadline.weight(.semibold)).foregroundStyle(stateColor) }
-                    if s.hasActiveJob || s.gcodeState == "FINISH" && !s.jobName.isEmpty || s.gcodeState == "FAILED" && !s.jobName.isEmpty {
-                        Label(remaining, systemImage: "clock").font(.subheadline).foregroundStyle(.secondary)
-                        if s.totalLayers > 0 {
-                            Label("Layer \(s.layer) of \(s.totalLayers)", systemImage: "square.3.layers.3d")
+                    if s.jobDetailsAvailable {
+                        if s.displayedRemainingMinutes != nil { Label(remaining, systemImage: "clock").font(.subheadline).foregroundStyle(.secondary) }
+                        if let layers = s.displayedLayers {
+                            Label(layers, systemImage: "square.3.layers.3d")
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
-                    } else {
+                    } else if !s.jobName.isEmpty {
                         Text("No active job").font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
@@ -231,7 +231,7 @@ struct DashboardView: View {
 
     var remaining: String {
         let m = s.remainingMinutes
-        guard m > 0 else { return "—" }
+        guard s.jobDetailsAvailable, m > 0 else { return "—" }
         let eta = Date().addingTimeInterval(Double(m) * 60).formatted(date: .omitted, time: .shortened)
         return "\(m / 60)h \(m % 60)m · done \(eta)"
     }

@@ -23,6 +23,7 @@ struct InventoryCard: View {
                         Button { editing = sp } label: { Text("\(sp.name) · \(sp.material)").font(.subheadline.weight(.semibold)) }.buttonStyle(.plain)
                         ProgressView(value: sp.fraction).tint(sp.remainingGrams <= store.inventory.lowThresholdGrams ? .orange : .accentGreen)
                         Text("\(Int(sp.remainingGrams)) g left").font(.caption).foregroundStyle(.secondary)
+                        Text(sp.confidenceShort).font(.caption2).foregroundStyle(.secondary)
                         if sp.autoDetected { Text("Detected by AMS").font(.caption2).foregroundStyle(.secondary) }
                         if let k = sp.kValue { Text("K \(k, specifier: "%.3f")").font(.caption2).foregroundStyle(.secondary) }
                     }

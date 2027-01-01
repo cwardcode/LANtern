@@ -80,8 +80,11 @@ private struct FolderView: View {
                     NavigationLink(destination: FolderView(path: join(f.name), title: f.name)) {
                         Label(f.name, systemImage: "folder.fill")
                     }
+                    .comfortableTap().accessibilityLabel("Folder \(f.name)")
                 } else {
                     Button { open(f) } label: { row(f) }.buttonStyle(.plain)
+                        .comfortableTap()
+                        .accessibilityLabel("\(f.name), \(ByteCountFormatter.string(fromByteCount: Int64(f.size), countStyle: .file))")
                         .swipeActions {
                             Button("Rename") { name = f.name; renaming = f }
                             Button("Delete", role: .destructive) { deleting = f }

@@ -142,6 +142,9 @@ public struct PrinterStatus: Equatable, Sendable {
         if gcodeState == "FAILED" && !jobName.isEmpty { return min(100, max(0, percent)) }
         return nil
     }
+    public var jobDetailsAvailable: Bool { hasActiveJob || (gcodeState == "FINISH" || gcodeState == "FAILED") && !jobName.isEmpty }
+    public var displayedRemainingMinutes: Int? { jobDetailsAvailable && remainingMinutes > 0 ? remainingMinutes : nil }
+    public var displayedLayers: String? { jobDetailsAvailable && totalLayers > 0 ? "Layer \(layer) of \(totalLayers)" : nil }
     public var recoveryHint: String? {
         switch stage {
         case 6: return "Filament ran out. Check the spool and AMS path before resuming."

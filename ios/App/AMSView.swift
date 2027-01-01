@@ -107,6 +107,8 @@ struct AMSView: View {
                 if let k = t.kValue { Text("K \(k, specifier: "%.3f")").font(.caption2) }
                 if t.remain >= 0 && !t.type.isEmpty {
                     ProgressView(value: Double(t.remain), total: 100).tint(Color(hex: t.colorHex))
+                        .accessibilityLabel("AMS remaining \(t.remain) percent")
+                    Text("\(t.remain)%").font(.caption2).foregroundStyle(.secondary)
                 }
             }
             .padding(8)
@@ -115,6 +117,7 @@ struct AMSView: View {
                     .stroke(active ? Color.accentGreen : .clear, lineWidth: 2)
             )
         }
+        .accessibilityLabel("AMS \(t.amsId + 1), slot \(t.trayId + 1), \(t.type.isEmpty ? "empty" : t.type)")
         .disabled(!t.supportsLegacyMapping && t.id != PrinterCommand.externalSpool)
     }
 }

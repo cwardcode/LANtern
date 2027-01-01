@@ -329,9 +329,15 @@ public struct Spool: Codable, Identifiable, Hashable, Sendable {
     public var fraction: Double { totalGrams > 0 ? max(0, min(1, remainingGrams / totalGrams)) : 0 }
     public var weightConfidence: String {
         if manualWeight { return "Manual weight" }
-        if weightSource == "RFID" { return "AMS estimate from RFID percentage" }
+        if weightSource == "RFID" { return "AMS-reported percentage; not a scale measurement" }
         if weightSource == "usage" { return "Local estimate from print progress" }
         return "Unverified estimate"
+    }
+    public var confidenceShort: String {
+        if manualWeight { return "Manual" }
+        if weightSource == "RFID" { return "AMS estimate" }
+        if weightSource == "usage" { return "Usage estimate" }
+        return "Unverified"
     }
 
     public func matches(_ tray: AMSTray) -> Bool {

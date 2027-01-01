@@ -11,12 +11,16 @@ struct AttemptCompareView: View {
             Picker("Second attempt", selection: $right) { ForEach(store.history) { Text("\($0.title) · \($0.date.formatted())").tag(Optional($0.id)) } }
             if let a = store.history.first(where: { $0.id == left }), let b = store.history.first(where: { $0.id == right }) {
                 if let baseline = store.baseline(for: b) { Text("Known-good baseline: \(baseline.title) · \(baseline.date.formatted())").font(.caption) }
+                if a.state == .finished && a.modelID == b.modelID {
+                    Button("Use this as known-good baseline") { store.setBaseline(a) }.buttonStyle(.bordered)
+                }
                 LabeledContent("Outcome", value: "\(a.stateLabel) / \(b.stateLabel)")
                 LabeledContent("Filament", value: "\(a.preset?.filament ?? "Unknown") / \(b.preset?.filament ?? "Unknown")")
                 LabeledContent("Layer height", value: "\(a.preset?.layerHeight ?? 0) / \(b.preset?.layerHeight ?? 0)")
                 LabeledContent("Infill", value: "\(a.preset?.infill ?? 0) / \(b.preset?.infill ?? 0)")
                 LabeledContent("Build plate", value: "\(a.preset?.bedType ?? "Unknown") / \(b.preset?.bedType ?? "Unknown")")
                 LabeledContent("Estimated grams", value: "\(Int(a.usage.reduce(0,+))) / \(Int(b.usage.reduce(0,+)))")
+                if let first = a.quality, let second = b.quality { LabeledContent("Quality", value: "\(first.rawValue) / \(second.rawValue)") }
                 Text("For G-code differences, use Files → Compare with the corresponding sliced files.").font(.footnote)
             }
         }.navigationTitle("Compare attempts")
