@@ -19,7 +19,9 @@ struct FilesView: View {
                             Button(item.rawValue) { section = item }
                                 .buttonStyle(.borderedProminent)
                                 .tint(section == item ? .accentGreen : .gray.opacity(0.25))
+                                                .comfortableTap()
                                 .accessibilityLabel(item.rawValue)
+                                                .accessibilityAddTraits(section == item ? .isSelected : [])
                         }
                     }.padding(.horizontal)
                 }.padding(.vertical, 8)

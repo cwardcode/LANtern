@@ -10,7 +10,7 @@ struct FailureInvestigationView: View {
                 LabeledContent("Outcome", value: record.stateLabel)
                 if let reason = record.reason { Text(reason) }
                 LabeledContent("Progress", value: "\(record.progress)%")
-                ForEach(store.timeline.filter { $0.printer == record.printerID && $0.date >= record.date && $0.date <= (record.ended ?? Date()) && ($0.title.contains("HMS") || $0.title.contains("Printer") || $0.title.contains("MQTT")) }) { event in
+                ForEach(store.timeline.filter { ($0.printer == record.printerID || record.printerID == nil && $0.printer == store.selectedPrinter) && $0.date >= record.date && $0.date <= (record.ended ?? Date()) && ($0.title.contains("HMS") || $0.title.contains("Printer") || $0.title.contains("MQTT")) }) { event in
                     VStack(alignment: .leading) { Text(event.title); if !event.detail.isEmpty { Text(event.detail).font(.caption) }; Text(event.date.formatted()).font(.caption).foregroundStyle(.secondary) }
                 }
             }

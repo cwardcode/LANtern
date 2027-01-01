@@ -43,6 +43,7 @@ struct ScreenBackground: ViewModifier {
 
 extension View {
     func screenBackground() -> some View { modifier(ScreenBackground()) }
+    func comfortableTap() -> some View { frame(minHeight: 44) }
 }
 
 struct ProgressRing: View {

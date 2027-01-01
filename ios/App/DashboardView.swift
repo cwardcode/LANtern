@@ -241,6 +241,7 @@ struct DashboardView: View {
             Label(title, systemImage: icon).frame(maxWidth: .infinity).padding(.vertical, 6)
         }
         .buttonStyle(.borderedProminent).tint(tint)
+        .comfortableTap()
         .accessibilityLabel(title)
         .accessibilityHint(title == "Stop" ? "Opens a confirmation before stopping" : "Sends a printer command")
     }
