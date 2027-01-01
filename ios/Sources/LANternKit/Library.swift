@@ -194,6 +194,8 @@ public struct PrintPreset: Codable, Equatable, Hashable, Identifiable, Sendable 
     public var bedType: String
     public var options: PrinterCommand.PrintOptions
     public var advanced: [String: String] = [:]
+    public var printerModel = ""
+    public var nozzle = ""
 
     public init(name: String, material: String, filament: String, layerHeight: Double = 0, infill: Double = 0,
                 supportsOn: Bool = false, supports: Bool = false, bedType: String = "Textured PEI Plate",
@@ -203,7 +205,7 @@ public struct PrintPreset: Codable, Equatable, Hashable, Identifiable, Sendable 
         self.supports = supports; self.bedType = bedType; self.options = options
     }
 
-    enum CodingKeys: String, CodingKey { case id, name, material, filament, layerHeight, infill, supportsOn, supports, bedType, options, advanced }
+    enum CodingKeys: String, CodingKey { case id, name, material, filament, layerHeight, infill, supportsOn, supports, bedType, options, advanced, printerModel, nozzle }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
@@ -213,6 +215,15 @@ public struct PrintPreset: Codable, Equatable, Hashable, Identifiable, Sendable 
         supportsOn = try c.decode(Bool.self, forKey: .supportsOn); supports = try c.decode(Bool.self, forKey: .supports)
         bedType = try c.decode(String.self, forKey: .bedType); options = try c.decode(PrinterCommand.PrintOptions.self, forKey: .options)
         advanced = try c.decodeIfPresent([String: String].self, forKey: .advanced) ?? [:]
+        printerModel = try c.decodeIfPresent(String.self, forKey: .printerModel) ?? ""
+        nozzle = try c.decodeIfPresent(String.self, forKey: .nozzle) ?? ""
+    }
+
+    public func warnings(machine: String, nozzle: String) -> [String] {
+        var out: [String] = []
+        if !printerModel.isEmpty && !machine.isEmpty && printerModel != machine { out.append("Preset was saved for \(printerModel), not \(machine).") }
+        if !self.nozzle.isEmpty && !nozzle.isEmpty && self.nozzle != nozzle { out.append("Preset nozzle is \(self.nozzle) mm; printer reports \(nozzle) mm.") }
+        return out
     }
 }
 
@@ -275,11 +286,13 @@ public struct Spool: Codable, Identifiable, Hashable, Sendable {
     public var archived = false
     public var lastSeen: Date?
     public var reorderThreshold = 0.0
+    public var weightSource = ""
+    public var weightUpdated: Date?
 
     enum CodingKeys: String, CodingKey {
         case id, name, material, colorHex, totalGrams, remainingGrams, slot, printerID, tagUID, trayUUID,
              detectedMaterial, detectedColor, autoDetected, lastReportedRemain, profile, kValue, manualWeight,
-             vendor, price, purchased, archived, lastSeen, reorderThreshold
+             vendor, price, purchased, archived, lastSeen, reorderThreshold, weightSource, weightUpdated
     }
 
     public init(from decoder: Decoder) throws {
@@ -303,6 +316,8 @@ public struct Spool: Codable, Identifiable, Hashable, Sendable {
         archived = try c.decodeIfPresent(Bool.self, forKey: .archived) ?? false
         lastSeen = try c.decodeIfPresent(Date.self, forKey: .lastSeen)
         reorderThreshold = try c.decodeIfPresent(Double.self, forKey: .reorderThreshold) ?? 0
+        weightSource = try c.decodeIfPresent(String.self, forKey: .weightSource) ?? ""
+        weightUpdated = try c.decodeIfPresent(Date.self, forKey: .weightUpdated)
     }
 
     public init(name: String, material: String, colorHex: String, totalGrams: Double = 1000,
@@ -312,6 +327,12 @@ public struct Spool: Codable, Identifiable, Hashable, Sendable {
     }
 
     public var fraction: Double { totalGrams > 0 ? max(0, min(1, remainingGrams / totalGrams)) : 0 }
+    public var weightConfidence: String {
+        if manualWeight { return "Manual weight" }
+        if weightSource == "RFID" { return "AMS estimate from RFID percentage" }
+        if weightSource == "usage" { return "Local estimate from print progress" }
+        return "Unverified estimate"
+    }
 
     public func matches(_ tray: AMSTray) -> Bool {
         if !tagUID.isEmpty && !tray.tagUID.isEmpty { return tagUID == tray.tagUID }
@@ -431,6 +452,7 @@ public struct Inventory: Codable, Equatable, Sendable {
             if tray.remain >= 0 && spools[index].lastReportedRemain != tray.remain {
                 if spools[index].autoDetected && !spools[index].manualWeight {
                     spools[index].remainingGrams = spools[index].totalGrams * Double(tray.remain) / 100
+                    spools[index].weightSource = "RFID"; spools[index].weightUpdated = Date()
                 }
                 spools[index].lastReportedRemain = tray.remain
             }
@@ -503,6 +525,7 @@ public struct Inventory: Codable, Equatable, Sendable {
             if record.spoolIDs.indices.contains(i), let id = record.spoolIDs[i],
                let spool = spools.firstIndex(where: { $0.id == id }) {
                 spools[spool].remainingGrams = max(0, min(spools[spool].totalGrams, spools[spool].remainingGrams - (value - old)))
+                if !spools[spool].manualWeight && value != old { spools[spool].weightSource = "usage"; spools[spool].weightUpdated = Date() }
             }
             if record.deductedGrams.count <= i { record.deductedGrams.append(contentsOf: repeatElement(0, count: i + 1 - record.deductedGrams.count)) }
             record.deductedGrams[i] = value

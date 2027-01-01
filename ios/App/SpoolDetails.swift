@@ -36,6 +36,9 @@ struct SpoolDetails: View {
             Section("Spool") {
                 LabeledContent("Material", value: current.material)
                 LabeledContent("Remaining", value: "\(Int(current.remainingGrams)) / \(Int(current.totalGrams)) g")
+                LabeledContent("Weight confidence", value: current.weightConfidence)
+                if current.slot != nil && current.weightSource.isEmpty { Text("No reliable remaining-weight source; verify before relying on it.").font(.caption).foregroundStyle(.orange) }
+                if let updated = current.weightUpdated { LabeledContent("Weight updated", value: updated.formatted()) }
                 if let seen = current.lastSeen { LabeledContent("Last seen", value: seen.formatted(date: .abbreviated, time: .shortened)) }
                 if !current.vendor.isEmpty { LabeledContent("Vendor", value: current.vendor) }
                 if let price = current.price { LabeledContent("Purchase price", value: price.formatted(.currency(code: Locale.current.currency?.identifier ?? "USD"))) }

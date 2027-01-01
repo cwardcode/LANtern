@@ -48,12 +48,12 @@ struct InventoryCard: View {
                     ForEach(store.inventory.spools.filter(\.archived)) { spool in
                         Button(spool.name) { detail = spool }
                     }
-                    let reorder = store.scopedInventory.spools.filter { $0.reorderThreshold > 0 && $0.remainingGrams <= $0.reorderThreshold }
-                    if !reorder.isEmpty {
-                        Section("Reorder list") {
-                            ForEach(reorder) { spool in Text("\(spool.name) · \(spool.vendor.isEmpty ? "set vendor" : spool.vendor)") }
-                        }
-                    }
+                }
+            }
+            let reorder = store.scopedInventory.spools.filter { $0.reorderThreshold > 0 && $0.remainingGrams <= $0.reorderThreshold }
+            if !reorder.isEmpty {
+                Section("Reorder list") {
+                    ForEach(reorder) { spool in Text("\(spool.name) · \(spool.vendor.isEmpty ? "set vendor" : spool.vendor)") }
                 }
             }
             Button { adding = true } label: { Label("Add spool", systemImage: "plus") }.buttonStyle(.bordered)

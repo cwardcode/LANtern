@@ -143,6 +143,23 @@ final class AppStore: ObservableObject {
         if timeline.count > 500 { timeline.removeLast(timeline.count - 500) }
     }
 
+    func setBaseline(_ record: PrintRecord) {
+        guard record.state == .finished, let modelID = record.modelID else { return }
+        if let model = models.first(where: { modelID == "local:\($0.id.uuidString)" }) {
+            var bundle = bundle(model); bundle.baseline = record.id; saveBundle(bundle)
+        } else {
+            var entry = bundles.first { $0.marketplace == modelID } ?? ModelBundle(model: UUID())
+            entry.marketplace = modelID; entry.baseline = record.id
+            if let i = bundles.firstIndex(where: { $0.id == entry.id }) { bundles[i] = entry } else { bundles.append(entry) }
+        }
+    }
+
+    func baseline(for record: PrintRecord) -> PrintRecord? {
+        guard let model = record.modelID else { return nil }
+        let bundle = bundles.first { $0.marketplace == model || "local:\($0.model.uuidString)" == model }
+        return bundle?.baseline.flatMap { id in library.history.first { $0.id == id } }
+    }
+
     func recordAMS(_ printer: UUID, _ report: [String: Any]) {
         guard let root = (report["print"] as? [String: Any])?["ams"] as? [String: Any],
               let units = root["ams"] as? [[String: Any]] else { return }

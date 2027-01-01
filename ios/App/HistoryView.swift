@@ -11,6 +11,7 @@ struct HistoryView: View {
     @State private var note: PrintRecord?
     @State private var recovery: PrintRecord?
     @State private var compare = false
+    @State private var investigation: PrintRecord?
 
     var body: some View {
         List {
@@ -48,6 +49,8 @@ struct HistoryView: View {
                         Button("Reuse settings") { reprinting = r }.tint(.accentGreen)
                     }
                     Button("Notes") { note = r }
+                    if r.state == .failed || r.state == .stopped || r.state == .unconfirmed { Button("Why?") { investigation = r }.tint(.orange) }
+                    if r.state == .finished && r.modelID != nil { Button("Set baseline") { store.setBaseline(r) } }
                     if r.recoveryNote != nil || r.state == .unconfirmed || r.state == .failed || r.state == .paused {
                         Button("Recovery") { recovery = r }.tint(.orange)
                     }
@@ -70,6 +73,7 @@ struct HistoryView: View {
         .sheet(item: $recovery) { record in NavigationStack { RecoveryView(record: record) } }
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Compare attempts") { compare = true }.disabled(store.history.count < 2) } }
         .sheet(isPresented: $compare) { NavigationStack { AttemptCompareView() } }
+        .sheet(item: $investigation) { record in NavigationStack { FailureInvestigationView(record: record) } }
     }
 
     @ViewBuilder func thumb(_ r: PrintRecord) -> some View {
@@ -268,6 +272,7 @@ struct ImportView: View {
         var p = PrintPreset(name: model?.title ?? name, material: material, filament: filament, layerHeight: layerHeight, infill: infill,
                             supportsOn: supportsOn, supports: supports, bedType: bedType, options: options)
         p.advanced = advanced
+        p.printerModel = store.activePrinter?.machine ?? ""; p.nozzle = store.status.nozzleDiameter
         return p
     }
 
@@ -300,6 +305,11 @@ struct ImportView: View {
                         Text("Custom profile: \(custom.filename)\(custom.parent.isEmpty ? "" : " · inherits \(custom.parent)")").font(.caption)
                         if !custom.matches(store.activePrinter?.machine ?? "") { Text("This profile does not list the selected printer as compatible.").font(.caption).foregroundStyle(.orange) }
                         Text("App build plate: \(bedType)").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let preset = store.presets.first(where: { $0.id == selectedPreset }) {
+                        ForEach(preset.warnings(machine: store.activePrinter?.machine ?? "", nozzle: store.status.nozzleDiameter), id: \.self) { warning in
+                            Label(warning, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                        }
                     }
                     Button("Import filament profile") { importingProfile = true }.buttonStyle(.bordered)
                     if !advanced.isEmpty || layerHeight > 0 || infill > 0 || supportsOn {

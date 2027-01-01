@@ -67,6 +67,10 @@ struct DashboardView: View {
                             if let tray = store.status.ams.flatMap(\.trays).first(where: { $0.id == store.status.activeTray }) {
                                 Card(title: "Active spool", icon: "square.stack.3d.up") { Text("\(tray.type) · slot \(tray.trayId + 1)") }
                             }
+                            if let active = s.ams.flatMap(\.trays).first(where: { $0.id == s.activeTray }),
+                               let spool = store.scopedInventory.spool(inSlot: active.id) {
+                                Text("Spool: \(spool.name) · \(spool.weightConfidence)").font(.caption).foregroundStyle(.secondary)
+                            }
                         case .alerts: if !s.hms.isEmpty { alertsCard }
                         }
                     }

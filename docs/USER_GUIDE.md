@@ -72,6 +72,11 @@ LANtern supports VoiceOver labels for primary actions, text-based states alongsi
 - **HMS resolution:** tap **What to check** on an alert for safe guidance and notes. **Alert history** records first/last sightings, recurrences and clearing when the printer explicitly reports an empty list.
 - **Calibration history:** Tools → **Calibration history** records requests and manual results/notes. A request is not proof that calibration completed.
 - **Offline model cache:** recent search results and thumbnails are cached for seven days. When search fails, LANtern shows cached results and labels them as potentially stale.
+- **Failure investigation:** History → swipe a failed/stopped/unconfirmed print → **Why?** combines printer events, your notes and camera captures.
+- **Known-good baseline:** swipe a finished local or marketplace print → **Set baseline**. Comparison automatically selects that baseline when you choose a later attempt.
+- **Printer-safe presets:** save a printer model and nozzle with a preset; applying it elsewhere shows a warning.
+- **AMS confidence:** spool details show whether grams came from manual entry, AMS percentage or local usage estimates.
+- **Timelapses:** Files → SD card → **Timelapses only** filters video files; file rows show size and modification information.
 - **Printer timeline:** dashboard menu → **Printer timeline** shows local state transitions, reconnects, HMS events and manual notes.
 - **AMS trends:** Filament → **Trends** charts humidity and temperature from reports received by the phone. It does not request extra printer commands.
 - **Dashboard:** dashboard menu → **Customize dashboard** hides or reorders cards for the selected printer.

@@ -63,13 +63,17 @@ private struct FolderView: View {
     @State private var exporting: Data?
     @State private var exportName = ""
     @State private var picking = false
+    @State private var videosOnly = false
 
     var body: some View {
         List {
+            if path == "/" || title.lowercased().contains("timelapse") {
+                Toggle("Timelapses only", isOn: $videosOnly)
+            }
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
             }
-            ForEach(items.filter { search.isEmpty || fmatch(f: $0) }) { f in
+            ForEach(items.filter { (search.isEmpty || fmatch(f: $0)) && (!videosOnly || $0.isDir || $0.name.lowercased().hasSuffix(".mp4") || $0.name.lowercased().hasSuffix(".avi")) }) { f in
                 if f.isDir {
                     NavigationLink(destination: FolderView(path: join(f.name), title: f.name)) {
                         Label(f.name, systemImage: "folder.fill")
@@ -136,7 +140,7 @@ private struct FolderView: View {
                         Image(systemName: icon(f.name)).foregroundStyle(Color.accentGreen)
                         VStack(alignment: .leading) {
                             Text(f.name).lineLimit(2)
-                            Text(ByteCountFormatter.string(fromByteCount: Int64(f.size), countStyle: .file))
+                            Text("\(ByteCountFormatter.string(fromByteCount: Int64(f.size), countStyle: .file)) · \(f.modified)")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }

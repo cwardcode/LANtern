@@ -66,4 +66,17 @@ final class ModelDownloadTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(AMSReading.self, from: JSONEncoder().encode(reading)).humidity, 25)
         XCTAssertEqual(try JSONDecoder().decode(ModelBundle.self, from: JSONEncoder().encode(bundle)).model, bundle.model)
     }
+
+    func testPresetCompatibilityAndSpoolConfidence() throws {
+        var preset = PrintPreset(name: "PLA", material: "PLA", filament: "PLA")
+        preset.printerModel = "X1C"; preset.nozzle = "0.4"
+        XCTAssertEqual(preset.warnings(machine: "A1", nozzle: "0.6").count, 2)
+        XCTAssertTrue(preset.warnings(machine: "X1C", nozzle: "0.4").isEmpty)
+        let copy = try JSONDecoder().decode(PrintPreset.self, from: JSONEncoder().encode(preset))
+        XCTAssertEqual(copy, preset)
+        var spool = Spool(name: "PLA", material: "PLA", colorHex: "FFFFFF")
+        XCTAssertEqual(spool.weightConfidence, "Unverified estimate")
+        spool.weightSource = "RFID"; XCTAssertTrue(spool.weightConfidence.contains("RFID"))
+        spool.manualWeight = true; XCTAssertEqual(spool.weightConfidence, "Manual weight")
+    }
 }

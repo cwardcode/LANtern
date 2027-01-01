@@ -10,6 +10,7 @@ struct AttemptCompareView: View {
             Picker("First attempt", selection: $left) { ForEach(store.history) { Text("\($0.title) · \($0.date.formatted())").tag(Optional($0.id)) } }
             Picker("Second attempt", selection: $right) { ForEach(store.history) { Text("\($0.title) · \($0.date.formatted())").tag(Optional($0.id)) } }
             if let a = store.history.first(where: { $0.id == left }), let b = store.history.first(where: { $0.id == right }) {
+                if let baseline = store.baseline(for: b) { Text("Known-good baseline: \(baseline.title) · \(baseline.date.formatted())").font(.caption) }
                 LabeledContent("Outcome", value: "\(a.stateLabel) / \(b.stateLabel)")
                 LabeledContent("Filament", value: "\(a.preset?.filament ?? "Unknown") / \(b.preset?.filament ?? "Unknown")")
                 LabeledContent("Layer height", value: "\(a.preset?.layerHeight ?? 0) / \(b.preset?.layerHeight ?? 0)")
@@ -19,6 +20,9 @@ struct AttemptCompareView: View {
                 Text("For G-code differences, use Files → Compare with the corresponding sliced files.").font(.footnote)
             }
         }.navigationTitle("Compare attempts")
+        .onChange(of: right) {
+            if let record = store.history.first(where: { $0.id == right }), let baseline = store.baseline(for: record) { left = baseline.id }
+        }
     }
 }
 

@@ -6,11 +6,15 @@ struct PresetSheet: View {
     @Environment(\.dismiss) private var dismiss
     var preset: PrintPreset
     @State private var name = ""
+    @State private var machine = ""
+    @State private var nozzle = ""
 
     var body: some View {
         NavigationStack {
             Form {
                 TextField("Preset name", text: $name)
+                TextField("Printer model (optional)", text: $machine)
+                TextField("Nozzle mm (optional)", text: $nozzle)
                 Text("Saves material, filament profile, slicing options, bed type and print options.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -20,11 +24,12 @@ struct PresetSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         var value = preset; value.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        value.printerModel = machine; value.nozzle = nozzle
                         value.id = UUID(); store.savePreset(value); dismiss()
                     }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
-            .onAppear { name = preset.name }
+            .onAppear { name = preset.name; machine = preset.printerModel; nozzle = preset.nozzle }
         }
         .presentationDetents([.medium])
     }
