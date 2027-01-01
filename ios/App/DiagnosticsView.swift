@@ -23,6 +23,12 @@ struct DiagnosticsView: View {
                     if let url = URL(string: store.proxyURL) { data["proxyHost"] = url.host ?? "" }
                     if let encoded = try? JSONSerialization.data(withJSONObject: data, options: .prettyPrinted) { document = BackupFile(data: encoded); bundle = true }
                 }
+                Section("Connection paths") {
+                    LabeledContent("Phone → printer MQTT", value: store.connected ? (store.selectedPrinter.flatMap { store.snapshots[$0]?.fresh } == true ? "Connected, fresh" : "Connected, stale") : "Offline")
+                    LabeledContent("Phone → proxy", value: store.serviceFailures["Proxy"] ?? (store.serviceChecks["Proxy"] != nil ? "Reachable" : "Not checked"))
+                    LabeledContent("Proxy → camera", value: store.serviceFailures["Camera"] ?? (store.serviceChecks["Camera"] != nil ? "Frame received" : "Not checked"))
+                    Text("Camera checks read a frame only. No movement, heating or print command is sent.").font(.caption).foregroundStyle(.secondary)
+                }
             }
             Section("Hardware verification") {
                 NavigationLink("Supervised hardware checklist") { HardwareChecklistView() }
@@ -73,7 +79,12 @@ struct DiagnosticsView: View {
             let ok = try await proxy.cameraCheck(printerIP: ip, accessCode: code)
             store.checkService("Camera", success: ok)
             results.append("Camera: \(ok ? "first frame received" : "no frame")")
-        } catch { store.checkService("Camera", success: false, message: safe(error)); results.append("Camera: \(safe(error))") }
+        } catch {
+            let detail = safe(error)
+            let hint = detail.contains("401") || detail.contains("403") ? "Check printer LAN live-view access and the access code." :
+                detail.contains("timed out") || detail.contains("timeout") ? "Check proxy-to-printer port 322 and LAN live view." : detail
+            store.checkService("Camera", success: false, message: hint); results.append("Camera: \(hint)")
+        }
         do {
             let d = try await proxy.diagnostics(serial: serial)
             results.append("APNs: \(d.apns ? "configured" : "not configured"); \(d.sandbox ? "sandbox" : "production"); tokens start=\(d.startTokens), update=\(d.updateTokens)")

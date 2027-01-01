@@ -240,8 +240,13 @@ public struct ProxyClient: Sendable {
 
     public func cameraCheck(printerIP: String, accessCode: String) async throws -> Bool {
         guard let url = cameraURL(printerIP: printerIP, accessCode: accessCode) else { return false }
-        let (bytes, response) = try await URLSession.shared.bytes(for: URLRequest(url: url, timeoutInterval: 25))
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return false }
+        var request = URLRequest(url: url); request.timeoutInterval = 25
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
+            var message = ""
+            for try await byte in bytes { if message.utf8.count < 2048 { message.append(Character(UnicodeScalar(byte))) } else { break } }
+            throw ProxyError.http(http.statusCode, message)
+        }
         var iterator = bytes.makeAsyncIterator()
         return try await iterator.next() != nil
     }

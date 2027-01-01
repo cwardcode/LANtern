@@ -12,10 +12,17 @@ struct HistoryView: View {
     @State private var recovery: PrintRecord?
     @State private var compare = false
     @State private var investigation: PrintRecord?
+    @State private var filter = HistoryFilter()
+    @State private var filters = false
+
+    var filtered: [PrintRecord] {
+        let source = filter.printer == nil ? store.history : store.library.history
+        return source.filter { filter.matches($0) }
+    }
 
     var body: some View {
         List {
-            ForEach(store.history) { r in
+            ForEach(filtered) { r in
                 Button { reprinting = r } label: {
                     HStack(spacing: 12) {
                         thumb(r).frame(width: 56, height: 56).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -59,21 +66,27 @@ struct HistoryView: View {
                 }
             }
             .onDelete { offsets in
-                let ids = offsets.map { store.history[$0].id }
+                let ids = offsets.map { filtered[$0].id }
                 store.library.history.removeAll { ids.contains($0.id) }
             }
         }
         .overlay {
-            if store.history.isEmpty {
+            if filtered.isEmpty && store.history.isEmpty {
                 ContentUnavailableView("No prints yet", systemImage: "clock.arrow.circlepath",
                                        description: Text("Prints you start from LANtern appear here for easy reprinting."))
             }
+            if filtered.isEmpty && !store.history.isEmpty { ContentUnavailableView.search(text: filter.query) }
         }
         .sheet(item: $reprinting) { ReprintSheet(record: $0) }
         .sheet(item: $usageRecord) { UsageSheet(record: $0) }
         .sheet(item: $note) { record in PrintNotesView(record: record) }
         .sheet(item: $recovery) { record in NavigationStack { RecoveryView(record: record) } }
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Compare attempts") { compare = true }.disabled(store.history.count < 2) } }
+        .searchable(text: $filter.query, prompt: "Search prints and notes")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { Button("Compare attempts") { compare = true }.disabled(store.history.count < 2) }
+            ToolbarItem(placement: .topBarTrailing) { Button("Filters") { filters = true } }
+        }
+        .sheet(isPresented: $filters) { NavigationStack { HistoryFilterView(filter: $filter) } }
         .sheet(isPresented: $compare) { NavigationStack { AttemptCompareView() } }
         .sheet(item: $investigation) { record in NavigationStack { FailureInvestigationView(record: record) } }
     }
@@ -127,7 +140,7 @@ struct ReprintSheet: View {
                             MappingEditor(usage: usage, mapping: $mapping, trays: trays)
                             PreflightView(usage: usage, mapping: mapping, printer: store.activePrinter?.display ?? "Printer",
                                           plate: plate ?? 1, selectedPlate: record.preset?.bedType ?? "", slicedPlate: info?.bedType,
-                                          nozzle: info?.nozzleDiameter, outside: info?.outside == true)
+                                          nozzle: info?.nozzleDiameter, outside: info?.outside == true, file: record.sdPath)
                             ForEach(store.scopedInventory.shortfalls(usage: usage, mapping: mapping)) { sp in
                                 Label("\(sp.name) may run out", systemImage: "exclamationmark.triangle.fill")
                                     .font(.footnote).foregroundStyle(.orange)
@@ -312,6 +325,9 @@ struct ImportView: View {
                         ForEach(preset.warnings(machine: store.activePrinter?.machine ?? "", nozzle: store.status.nozzleDiameter), id: \.self) { warning in
                             Label(warning, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
                         }
+                        ForEach(preset.conflicts(with: self.preset), id: \.self) { conflict in
+                            Text("Preset difference: \(conflict)").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     Button("Import filament profile") { importingProfile = true }.buttonStyle(.bordered)
                     if !advanced.isEmpty || layerHeight > 0 || infill > 0 || supportsOn {
@@ -420,7 +436,7 @@ struct ImportView: View {
                     Card(title: "Assign filaments", icon: "square.stack.3d.up.fill") {
                         MappingEditor(usage: job.filamentInfo, mapping: $mapping, trays: trays)
                         PreflightView(usage: job.filamentInfo, mapping: mapping, printer: store.activePrinter?.display ?? "Printer",
-                                      plate: plate, selectedPlate: bedType, slicedPlate: job.bedType, nozzle: job.nozzleDiameter, outside: job.outside == true)
+                                      plate: plate, selectedPlate: bedType, slicedPlate: job.bedType, nozzle: job.nozzleDiameter, outside: job.outside == true, file: job.title)
                         ForEach(store.scopedInventory.shortfalls(usage: job.filamentInfo, mapping: mapping)) { sp in
                             Label("\(sp.name) may run out (\(Int(sp.remainingGrams)) g left)", systemImage: "exclamationmark.triangle.fill")
                                 .font(.footnote).foregroundStyle(.orange)

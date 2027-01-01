@@ -80,6 +80,10 @@ LANtern supports VoiceOver labels for primary actions, text-based states alongsi
 - **Dashboard idle state:** when no job name is reported, stale completion, ETA and layer details are hidden. A named completed job still shows 100%.
 - **Known-good comparison:** set a baseline from a finished print, including older prints without a model ID. Comparisons select it automatically for matching attempts.
 - **AMS confidence:** spool details distinguish manual weights, AMS-reported estimates and local usage estimates. They do not imply a scale measurement.
+- **Ready-to-print summary:** the print screen lists printer, file, plate, filament and nozzle and separates blockers from warnings.
+- **History filters:** search print titles/notes and filter outcome, material, spool, date or printer.
+- **Preset conflicts:** applying a saved preset shows settings that differ from current choices; printer/nozzle incompatibility is separately warned.
+- **Read-only diagnostics:** shows phone-to-printer MQTT, phone-to-proxy and proxy-to-camera separately; camera checks read a frame and do not send printer commands.
 - **Printer timeline:** dashboard menu → **Printer timeline** shows local state transitions, reconnects, HMS events and manual notes.
 - **AMS trends:** Filament → **Trends** charts humidity and temperature from reports received by the phone. It does not request extra printer commands.
 - **Dashboard:** dashboard menu → **Customize dashboard** hides or reorders cards for the selected printer.

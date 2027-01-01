@@ -79,4 +79,16 @@ final class ModelDownloadTests: XCTestCase {
         spool.weightSource = "RFID"; XCTAssertTrue(spool.weightConfidence.contains("AMS-reported"))
         spool.manualWeight = true; XCTAssertEqual(spool.weightConfidence, "Manual weight")
     }
+
+    func testHistoryFilterAndPresetConflicts() {
+        var record = PrintRecord(title: "Cube", source: "import", sdPath: "a", md5: "m")
+        record.state = .finished
+        record.filaments = [FilamentUse(id: 0, type: "PETG", color: "FFFFFF", usedG: 10)]
+        var filter = HistoryFilter(); filter.query = "cube"; filter.material = "petg"; filter.outcome = "finished"
+        XCTAssertTrue(filter.matches(record))
+        filter.outcome = "failed"; XCTAssertFalse(filter.matches(record))
+        let a = PrintPreset(name: "A", material: "PLA", filament: "PLA", layerHeight: 0.2)
+        let b = PrintPreset(name: "B", material: "PETG", filament: "PETG", layerHeight: 0.3)
+        XCTAssertTrue(a.conflicts(with: b).contains { $0.contains("Layer height") })
+    }
 }

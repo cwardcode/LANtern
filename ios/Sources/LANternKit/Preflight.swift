@@ -6,6 +6,11 @@ public struct PreflightCheck: Identifiable, Equatable, Sendable {
     public let detail: String
     public let blocking: Bool
 
+    public static func summary(printer: String, file: String, plate: Int, material: String, nozzle: String, checks: [Self]) -> [String] {
+        ["Printer: \(printer)", "File: \(file)", "Plate: \(plate)", "Filament: \(material)", "Nozzle: \(nozzle.isEmpty ? "Not reported" : nozzle)",
+         "Blockers: \(checks.filter(\.blocking).count)", "Warnings: \(checks.filter { !$0.blocking }.count)"]
+    }
+
     public static func checks(status: PrinterStatus, connected: Bool, fresh: Bool, plate: Int, selectedPlate: String,
                               slicedPlate: String?, nozzle: String?, outside: Bool, usage: [FilamentUse],
                               mapping: [Int], inventory: Inventory) -> [Self] {

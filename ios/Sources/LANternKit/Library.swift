@@ -225,6 +225,17 @@ public struct PrintPreset: Codable, Equatable, Hashable, Identifiable, Sendable 
         if !self.nozzle.isEmpty && !nozzle.isEmpty && self.nozzle != nozzle { out.append("Preset nozzle is \(self.nozzle) mm; printer reports \(nozzle) mm.") }
         return out
     }
+    public func conflicts(with other: PrintPreset) -> [String] {
+        var out: [String] = []
+        if material != other.material { out.append("Material: \(other.material) → \(material)") }
+        if filament != other.filament { out.append("Filament: \(other.filament) → \(filament)") }
+        if layerHeight > 0 && layerHeight != other.layerHeight { out.append("Layer height: \(other.layerHeight) → \(layerHeight)") }
+        if infill > 0 && infill != other.infill { out.append("Infill: \(other.infill) → \(infill)") }
+        if supportsOn && (!other.supportsOn || supports != other.supports) { out.append("Supports: \(supports ? "on" : "off")") }
+        if bedType != other.bedType { out.append("Build plate: \(other.bedType) → \(bedType)") }
+        for key in advanced.keys.sorted() where advanced[key] != other.advanced[key] { out.append("\(key): \(other.advanced[key] ?? "default") → \(advanced[key] ?? "default")") }
+        return out
+    }
 }
 
 /// Favourites and print history, persisted as JSON.

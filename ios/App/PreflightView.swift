@@ -11,6 +11,7 @@ struct PreflightView: View {
     var slicedPlate: String? = nil
     var nozzle: String? = nil
     var outside = false
+    var file = ""
 
     var checks: [PreflightCheck] {
         PreflightCheck.checks(status: store.status, connected: store.connected,
@@ -22,6 +23,12 @@ struct PreflightView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Preflight · \(printer)").font(.subheadline.weight(.semibold))
+            if !file.isEmpty {
+                let summary = PreflightCheck.summary(printer: printer, file: file, plate: plate, material: usage.map(\.type).joined(separator: ", "),
+                                                     nozzle: nozzle ?? "", checks: checks)
+                Text(checks.contains(where: \.blocking) ? "Not ready to print" : "Ready to print").font(.headline)
+                ForEach(summary, id: \.self) { Text($0).font(.caption) }
+            }
             ForEach(checks) { check in
                 Label("\(check.title): \(check.detail)", systemImage: check.blocking ? "xmark.octagon" : "checkmark.circle")
                     .font(.caption).foregroundStyle(check.blocking ? .red : .secondary)
