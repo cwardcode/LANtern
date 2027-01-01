@@ -493,6 +493,20 @@ async def model_mesh(file: UploadFile = File(...)):
         raise HTTPException(422, str(e)) from e
 
 
+@app.post("/api/models/validate", dependencies=[Depends(auth)])
+async def validate_model(file: UploadFile = File(...)):
+    data = await _upload(file)
+    try: return await asyncio.to_thread(mesh.validate, data, file.filename or "")
+    except (ValueError, KeyError, zipfile.BadZipFile, ET.ParseError) as e: raise HTTPException(422, str(e)) from e
+
+
+@app.post("/api/models/repair", dependencies=[Depends(auth)])
+async def repair_model(file: UploadFile = File(...)):
+    data = await _upload(file)
+    try: return Response(await asyncio.to_thread(mesh.repair, data, file.filename or ""), media_type="application/octet-stream")
+    except (ValueError, KeyError, zipfile.BadZipFile, ET.ParseError) as e: raise HTTPException(422, str(e)) from e
+
+
 @app.post("/api/models/paint", dependencies=[Depends(auth)])
 async def paint_model(file: UploadFile = File(...), colors: str = Form(...), support: bool = Form(False)):
     data = await _upload(file)

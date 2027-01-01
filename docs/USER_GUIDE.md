@@ -52,3 +52,19 @@ LANtern does **not** resume, restart, heat or move from this screen. Follow the 
 ## Accessibility
 
 LANtern supports VoiceOver labels for primary actions, text-based states alongside colours, and Dynamic Type for primary text. The Files section menu provides an alternative to horizontal scrolling. Destructive printer actions require confirmation; recovery guidance itself sends no printer commands.
+
+## Additional workflows
+
+- **First-layer review:** when a matching print reports layer 1, tap **Review first layer**. Mark Good, Needs attention or Stop and inspect. The last choice records a decision; it does not stop the printer.
+- **Repeat attempts:** History → **Compare attempts** compares two selected attempts’ outcomes, presets, plate and usage.
+- **Offline reprint:** History can reuse cached file details when the proxy is unavailable. It cannot verify that the SD file still exists; inspect the printer before retrying.
+- **Batch slicing:** Files → Queue → **Batch slice** slices selected queued models with an optional preset. It never uploads or starts a print.
+- **Mesh validation:** Import → **Validate mesh** reports open, non-manifold, degenerate, disconnected and very short edges plus suspicious units. Repair removes degenerate triangles only; holes and non-manifold geometry still need inspection.
+- **Model revisions:** transformed or painted local models are saved as revisions. Files → Library → swipe a model → **Revisions** lets you restore one; the current model is saved before restore.
+- **Share Sheet:** from Safari or Files, choose LANtern for STL, 3MF, STEP or ZIP. The next time LANtern is active it imports shared files to the local library.
+- **Analytics:** Files → **Analytics** reports completed outcomes, estimated usage and elapsed versus slicer-estimated hours. Unconfirmed attempts are excluded from success rate.
+- **Printer alerts:** Settings → **This printer’s alerts** has independent finished/failed/runout, quiet-hours and escalation settings.
+- **Filament reorder:** edit a spool’s reorder threshold. The Filament tab lists spools at or below that threshold with vendor information; LANtern never places an order.
+- **Room sensor:** optionally enter a Home Assistant state URL and bearer token in Settings. Only configured temperature/humidity fields are displayed. The token is stored in the iPhone Keychain.
+- **Support bundle:** Diagnostics → **Export support bundle** exports redacted versions, firmware, results and slicer filament settings, not access codes or tokens.
+- **iPad/watch:** iPad uses an adaptive sidebar on supported iOS versions. The optional watch app and complication show read-only printer status; they do not send controls.

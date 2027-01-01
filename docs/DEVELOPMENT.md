@@ -29,6 +29,8 @@ bash scripts/smoke.sh
 
 The smoke script boots the default iPhone 17 Pro Simulator, installs the built app and captures all five tabs using fictional demo data. Pass another device identifier or screenshot output path as arguments. It does not send printer commands.
 
+The default iPhone project includes the Share extension but not an embedded watch app, so it can build without a watchOS runtime. The optional watch target and complication are in `project-watch.yml`; generate it with `xcodegen --spec project-watch.yml` when a watchOS runtime is installed. The watch sources can also be type-checked with the installed watchOS SDK. iPad uses the adaptive sidebar on iOS 18+.
+
 ## Screenshots
 
 Build into `/tmp/lantern-docs-sim` as the screenshot script expects, then run `bash ios/scripts/screenshots.sh` from the repository root. Existing images are Simulator screenshots, not live printer captures. The gallery includes fictional downloads and interrupted-print recovery.

@@ -12,6 +12,7 @@ struct QueueView: View {
     @State private var plate = false
     @State private var filament = false
     @State private var printer = false
+    @State private var batch = false
 
     var body: some View {
         List {
@@ -31,6 +32,7 @@ struct QueueView: View {
             .onMove { store.moveQueue($0, $1) }
             Section {
                 Button("Add from local library") { adding = true }
+                Button("Batch slice") { batch = true }.disabled(store.activeQueue.isEmpty)
                 Text("Nothing starts automatically. Clear the bed and confirm the printer before starting each job.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -38,6 +40,7 @@ struct QueueView: View {
         .navigationTitle("Queue · \(store.activePrinter?.display ?? "Printer")")
         .toolbar { EditButton() }
         .sheet(isPresented: $adding) { QueueAddView() }
+        .sheet(isPresented: $batch) { NavigationStack { BatchSliceView() } }
         .sheet(item: $target) { item in
             NavigationStack {
                 Form {
@@ -107,6 +110,7 @@ struct LocalLibraryView: View {
     @State private var search = ""
     @State private var editing: LocalModel?
     @State private var opening: URL?
+    @State private var revisions: LocalModel?
 
     var body: some View {
         List {
@@ -121,6 +125,7 @@ struct LocalLibraryView: View {
                 }
                 .swipeActions {
                     Button("Edit") { editing = model }
+                    Button("Revisions") { revisions = model }
                     Button("Delete", role: .destructive) { store.removeModel(model) }
                 }
             }
@@ -144,6 +149,7 @@ struct LocalLibraryView: View {
         }
         .sheet(item: $editing) { model in ModelEditor(model: model) }
         .sheet(item: $opening) { url in NavigationStack { ImportView(file: url) } }
+        .sheet(item: $revisions) { model in NavigationStack { RevisionsView(model: model) } }
     }
 }
 
@@ -180,7 +186,10 @@ struct MaintenanceView: View {
     @EnvironmentObject var store: AppStore
     @State private var name = ""
     @State private var days = 30
+    @State private var hours = 0.0
+    @State private var grams = 0.0
     var items: [Maintenance] { store.maintenance.filter { $0.printerID == store.selectedPrinter } }
+    var usage: Analytics { .summarize(store.history) }
     var body: some View {
         List {
             ForEach(items) { item in
@@ -191,10 +200,11 @@ struct MaintenanceView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    if item.due() { Text("Due").foregroundStyle(.orange) }
+                    if item.due() || item.usageDue(hours: usage.hours, grams: usage.grams) { Text("Due").foregroundStyle(.orange) }
                     Button("Done") {
                         if let i = store.maintenance.firstIndex(where: { $0.id == item.id }) {
                             store.maintenance[i].last = Date(); store.saveMaintenance()
+                            store.maintenance[i].hoursAtReset = usage.hours; store.maintenance[i].gramsAtReset = usage.grams; store.saveMaintenance()
                         }
                     }.buttonStyle(.bordered)
                 }
@@ -205,9 +215,14 @@ struct MaintenanceView: View {
             Section("Add reminder") {
                 TextField("e.g. Clean build plate", text: $name)
                 Stepper("Every \(days) days", value: $days, in: 1...365)
+                Stepper("Or every \(Int(hours)) hours (0 off)", value: $hours, in: 0...1000, step: 10)
+                Stepper("Or every \(Int(grams)) g (0 off)", value: $grams, in: 0...10000, step: 100)
                 Button("Add") {
                     if let id = store.selectedPrinter, !name.isEmpty {
-                        store.maintenance.append(Maintenance(printerID: id, name: name, intervalDays: days))
+                        var item = Maintenance(printerID: id, name: name, intervalDays: days)
+                        item.hoursThreshold = hours; item.gramsThreshold = grams
+                        item.hoursAtReset = usage.hours; item.gramsAtReset = usage.grams
+                        store.maintenance.append(item)
                         store.saveMaintenance(); name = ""
                     }
                 }.disabled(name.isEmpty)

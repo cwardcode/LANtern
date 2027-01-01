@@ -14,6 +14,15 @@ struct SettingsView: View {
     @AppStorage("alertsFailed") private var alertsFailed = true
     @AppStorage("alertsRunout") private var alertsRunout = true
     @AppStorage("powerURL") private var powerURL = ""
+    @State private var sensorURL = ""
+    @State private var sensorToken = ""
+    @State private var sensorTemp = "temperature"
+    @State private var sensorHumidity = "humidity"
+    @State private var alertFinished = true
+    @State private var alertFailed = true
+    @State private var alertRunout = true
+    @State private var alertQuiet = false
+    @State private var escalation = 0
 
     var body: some View {
         NavigationStack {
@@ -97,6 +106,31 @@ struct SettingsView: View {
                     Toggle("Filament runout", isOn: $alertsRunout)
                     Toggle("Quiet hours (22:00–07:00)", isOn: $quietHours)
                 }
+                Section("This printer’s alerts") {
+                    Toggle("Finished", isOn: $alertFinished)
+                    Toggle("Failed", isOn: $alertFailed)
+                    Toggle("Runout", isOn: $alertRunout)
+                    Toggle("Quiet hours", isOn: $alertQuiet)
+                    Stepper("Escalate after \(escalation) min (0 off)", value: $escalation, in: 0...60)
+                    Button("Save printer alerts") {
+                        if let id = store.selectedPrinter {
+                            store.alertSettings[id] = AlertSettings(finished: alertFinished, failed: alertFailed, runout: alertRunout, quiet: alertQuiet, escalationMinutes: escalation)
+                        }
+                    }
+                }
+                Section("Optional room sensor") {
+                    TextField("Home Assistant state URL", text: $sensorURL).keyboardType(.URL)
+                    SecureField("Optional bearer token", text: $sensorToken)
+                    TextField("Temperature field", text: $sensorTemp)
+                    TextField("Humidity field", text: $sensorHumidity)
+                    Button("Save and refresh") {
+                        if let id = store.selectedPrinter {
+                            _ = Keychain.set("sensorToken.\(id.uuidString)", sensorToken)
+                            store.sensors[id] = SensorSettings(url: sensorURL, token: "", temperature: sensorTemp, humidity: sensorHumidity)
+                        }
+                        Task { await store.refreshSensor() }
+                    }
+                }
                 Section("Print journal") {
                     Toggle("Automatic camera timeline", isOn: $store.journalCaptures)
                     Text("Captures start, first layer and completion for prints started from LANtern. The proxy must be able to reach the camera; camera failures do not stop a print.")
@@ -126,6 +160,14 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+            .onAppear {
+                if let id = store.selectedPrinter {
+                    let a = store.alertSettings[id] ?? AlertSettings()
+                    alertFinished = a.finished; alertFailed = a.failed; alertRunout = a.runout; alertQuiet = a.quiet; escalation = a.escalationMinutes
+                    let s = store.sensors[id] ?? SensorSettings()
+                    sensorURL = s.url; sensorToken = Keychain.get("sensorToken.\(id.uuidString)") ?? s.token; sensorTemp = s.temperature; sensorHumidity = s.humidity
+                }
+            }
             .confirmationDialog("Reset this printer’s certificate pin?", isPresented: $resetPin, titleVisibility: .visible) {
                 Button("Reset pin", role: .destructive) {
                     guard !store.printerIP.isEmpty else { return }

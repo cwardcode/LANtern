@@ -15,6 +15,9 @@ LANtern is designed for Bambu printers in **LAN-only mode with Developer Mode on
 | Marketplace downloads | Provider-dependent; Cults3D has no download API; some sites require browser login |
 | Download manager and recovery guidance | Software-tested; marketplace resume support depends on WebKit and the site; recovery never sends printer commands |
 | Accessibility | Primary actions have labels and hints; Simulator smoke tests cover all tabs, not a full VoiceOver audit on hardware |
+| Mesh validation / repair | Software-tested; removes degenerate triangles only, not a guarantee that a model is watertight |
+| First-layer review / offline reprint | Manual review and cached metadata; offline reprint cannot verify SD file existence |
+| Watch companion / iPad | Watch sources are read-only and optional; iPad uses an adaptive sidebar on supported iOS versions |
 
 ## Safety
 

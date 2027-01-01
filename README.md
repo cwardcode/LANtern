@@ -27,6 +27,8 @@ LANtern combines a SwiftUI iPhone app with a FastAPI/OrcaSlicer Docker proxy. It
 - Map filaments to standard AMS slots, track spools, review print preflight and explicitly start or reprint.
 - Track print outcomes, notes, photos and recovery guidance. LANtern never automatically resumes or restarts a print.
 - Manage a manual per-printer queue, maintenance reminders and backups.
+- Review first layers manually, compare repeat attempts, batch-slice queued models and keep model revisions.
+- Validate meshes, import files from the iOS Share Sheet, use an adaptive iPad layout and optionally build the read-only watch companion.
 
 ## Screenshots
 

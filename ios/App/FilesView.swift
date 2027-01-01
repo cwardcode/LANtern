@@ -8,6 +8,7 @@ struct FilesView: View {
 
     enum Section: String, CaseIterable { case history = "History", sd = "SD card", importFile = "Import", compare = "Compare", queue = "Queue", library = "Library", downloads = "Downloads" }
     @State private var section = Section(rawValue: ProcessInfo.processInfo.environment["LANTERN_DOCS_FILES"] ?? "History") ?? .history
+    @State private var analytics = false
 
     var body: some View {
         NavigationStack {
@@ -38,7 +39,9 @@ struct FilesView: View {
                 Menu { ForEach(Section.allCases, id: \.self) { item in Button(item.rawValue) { section = item } } }
                 label: { Label("Files sections", systemImage: "ellipsis.circle") }
                 .accessibilityLabel("Files sections")
+                Button("Analytics") { analytics = true }
             } }
+            .sheet(isPresented: $analytics) { NavigationStack { AnalyticsView() } }
         }
     }
 }

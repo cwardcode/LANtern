@@ -352,6 +352,14 @@ public struct ProxyClient: Sendable {
         return try JSONDecoder().decode(Reply.self, from: try await multipart("api/models/mesh", name: name, data: data)).objects
     }
 
+    public func validateMesh(name: String, data: Data) async throws -> MeshReport {
+        try JSONDecoder().decode(MeshReport.self, from: try await multipart("api/models/validate", name: name, data: data))
+    }
+
+    public func repairMesh(name: String, data: Data) async throws -> Data {
+        try await multipart("api/models/repair", name: name, data: data)
+    }
+
     public func paint(name: String, data: Data, colors: [Int: [Int: Int]], support: Bool = false) async throws -> Data {
         let encoded = try JSONEncoder().encode(colors)
         return try await multipart("api/models/paint", name: name, data: data, colors: String(decoding: encoded, as: UTF8.self),

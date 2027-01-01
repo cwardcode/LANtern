@@ -43,10 +43,29 @@ public struct Maintenance: Codable, Identifiable, Hashable, Sendable {
     public var name: String
     public var intervalDays: Int
     public var last: Date?
+    public var hoursThreshold = 0.0
+    public var gramsThreshold = 0.0
+    public var hoursAtReset = 0.0
+    public var gramsAtReset = 0.0
     public init(printerID: UUID, name: String, intervalDays: Int) {
         self.printerID = printerID; self.name = name; self.intervalDays = intervalDays
     }
+    enum CodingKeys: String, CodingKey { case id, printerID, name, intervalDays, last, hoursThreshold, gramsThreshold, hoursAtReset, gramsAtReset }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID(); printerID = try c.decode(UUID.self, forKey: .printerID)
+        name = try c.decode(String.self, forKey: .name); intervalDays = try c.decode(Int.self, forKey: .intervalDays)
+        last = try c.decodeIfPresent(Date.self, forKey: .last)
+        hoursThreshold = try c.decodeIfPresent(Double.self, forKey: .hoursThreshold) ?? 0
+        gramsThreshold = try c.decodeIfPresent(Double.self, forKey: .gramsThreshold) ?? 0
+        hoursAtReset = try c.decodeIfPresent(Double.self, forKey: .hoursAtReset) ?? 0
+        gramsAtReset = try c.decodeIfPresent(Double.self, forKey: .gramsAtReset) ?? 0
+    }
     public func due(_ now: Date = Date()) -> Bool { last.map { now.timeIntervalSince($0) >= Double(intervalDays) * 86400 } ?? true }
+    public func usageDue(hours: Double, grams: Double) -> Bool {
+        (hoursThreshold > 0 && hours - hoursAtReset >= hoursThreshold) ||
+        (gramsThreshold > 0 && grams - gramsAtReset >= gramsThreshold)
+    }
 }
 
 public struct PrinterSnapshot: Sendable {

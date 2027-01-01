@@ -1,7 +1,7 @@
 name: LANtern
 options:
   bundleIdPrefix: com.cwardcode
-  deploymentTarget: { iOS: "17.0" }
+  deploymentTarget: { iOS: "17.0", watchOS: "10.0" }
 packages:
   LANternKit: { path: . }
   CocoaMQTT: { url: https://github.com/emqx/CocoaMQTT, from: 2.1.6 }
@@ -17,6 +17,7 @@ targets:
       - package: LANternKit
       - package: CocoaMQTT
       - target: LANternWidgets
+      - target: LANternShare
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cwardcode.lantern
@@ -33,6 +34,10 @@ targets:
         NSSupportsLiveActivitiesFrequentUpdates: true
         NSLocalNetworkUsageDescription: LANtern talks to your printer and slicing server on your local network.
         NSAppTransportSecurity: { NSAllowsLocalNetworking: true, NSAllowsArbitraryLoadsInWebContent: true }
+        WKCompanionAppBundleIdentifier: com.cwardcode.lantern
+        UIRequiresFullScreen: false
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
   LANternWidgets:
     type: app-extension
     platform: iOS
@@ -49,3 +54,54 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cwardcode.lantern.widgets
+  LANternShare:
+    type: app-extension
+    platform: iOS
+    sources: [Share]
+    info:
+      path: Share/Info.plist
+      properties:
+        CFBundleDisplayName: LANtern
+        NSExtension: { NSExtensionPointIdentifier: com.apple.share-services, NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).ShareViewController", NSExtensionActivationRule: { NSExtensionActivationSupportsFileWithMaxCount: 10 } }
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cwardcode.lantern.share
+  LANternWatch:
+    type: application
+    platform: watchOS
+    sources: [Watch]
+    dependencies:
+      - target: LANternWatchWidgets
+    entitlements:
+      path: Watch/LANternWatch.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.cwardcode.lantern]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cwardcode.lantern.watchkitapp
+        WK_COMPANION_APP_BUNDLE_IDENTIFIER: com.cwardcode.lantern
+    info:
+      path: Watch/Info.plist
+      properties:
+        WKCompanionAppBundleIdentifier: com.cwardcode.lantern
+        WKWatchKitApp: true
+  LANternWatchWidgets:
+    type: app-extension
+    platform: watchOS
+    sources: [WatchWidgets]
+    entitlements:
+      path: WatchWidgets/LANternWatchWidgets.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.cwardcode.lantern]
+    info:
+      path: WatchWidgets/Info.plist
+      properties:
+        NSExtension: { NSExtensionPointIdentifier: com.apple.widgetkit-extension }
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cwardcode.lantern.watchkitapp.widgets
+schemes:
+  LANternWatch:
+    build:
+      targets:
+        LANternWatch: all

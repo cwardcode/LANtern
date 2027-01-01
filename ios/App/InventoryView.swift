@@ -48,6 +48,12 @@ struct InventoryCard: View {
                     ForEach(store.inventory.spools.filter(\.archived)) { spool in
                         Button(spool.name) { detail = spool }
                     }
+                    let reorder = store.scopedInventory.spools.filter { $0.reorderThreshold > 0 && $0.remainingGrams <= $0.reorderThreshold }
+                    if !reorder.isEmpty {
+                        Section("Reorder list") {
+                            ForEach(reorder) { spool in Text("\(spool.name) · \(spool.vendor.isEmpty ? "set vendor" : spool.vendor)") }
+                        }
+                    }
                 }
             }
             Button { adding = true } label: { Label("Add spool", systemImage: "plus") }.buttonStyle(.bordered)
@@ -119,6 +125,7 @@ private struct EditSpoolSheet: View {
     @State private var tag = ""
     @State private var vendor = ""
     @State private var price = ""
+    @State private var reorder = ""
     var body: some View {
         NavigationStack {
             Form {
@@ -129,6 +136,7 @@ private struct EditSpoolSheet: View {
                 TextField("RFID tag (optional)", text: $tag)
                 TextField("Vendor", text: $vendor)
                 TextField("Purchase price", text: $price).keyboardType(.decimalPad)
+                TextField("Reorder below grams (optional)", text: $reorder).keyboardType(.decimalPad)
                 Text("Editing remaining grams keeps it manual until you clear that field. RFID helps recognize the same spool across printers.")
                     .font(.footnote)
             }
@@ -142,6 +150,7 @@ private struct EditSpoolSheet: View {
                         store.inventory.spools[i].tagUID = tag
                         store.inventory.spools[i].vendor = vendor
                         store.inventory.spools[i].price = Double(price.replacingOccurrences(of: ",", with: "."))
+                        store.inventory.spools[i].reorderThreshold = Double(reorder.replacingOccurrences(of: ",", with: ".")) ?? 0
                         if let value = Double(grams.replacingOccurrences(of: ",", with: ".")) {
                             store.inventory.spools[i].remainingGrams = max(0, min(store.inventory.spools[i].totalGrams, value))
                             store.inventory.spools[i].manualWeight = true
@@ -154,6 +163,7 @@ private struct EditSpoolSheet: View {
             .onAppear {
                 name = spool.name; profile = spool.profile; tag = spool.tagUID
                 vendor = spool.vendor
+                if spool.reorderThreshold > 0 { reorder = String(spool.reorderThreshold) }
                 if let value = spool.price { price = String(value) }
                 if spool.manualWeight { grams = String(format: "%.1f", spool.remainingGrams) }
                 if let value = spool.kValue { k = String(format: "%.3f", value) }

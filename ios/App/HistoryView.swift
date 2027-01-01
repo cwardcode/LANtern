@@ -10,6 +10,7 @@ struct HistoryView: View {
     @State private var usageRecord: PrintRecord?
     @State private var note: PrintRecord?
     @State private var recovery: PrintRecord?
+    @State private var compare = false
 
     var body: some View {
         List {
@@ -67,6 +68,8 @@ struct HistoryView: View {
         .sheet(item: $usageRecord) { UsageSheet(record: $0) }
         .sheet(item: $note) { record in PrintNotesView(record: record) }
         .sheet(item: $recovery) { record in NavigationStack { RecoveryView(record: record) } }
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Compare attempts") { compare = true }.disabled(store.history.count < 2) } }
+        .sheet(isPresented: $compare) { NavigationStack { AttemptCompareView() } }
     }
 
     @ViewBuilder func thumb(_ r: PrintRecord) -> some View {
@@ -92,6 +95,7 @@ struct ReprintSheet: View {
     @State private var info: ProxyClient.PrinterFileInfo?
     @State private var plate: Int?
     @State private var saving = false
+    @State private var offline = false
 
     var trays: [AMSTray] { store.status.ams.flatMap(\.trays).filter { $0.supportsLegacyMapping && !$0.type.isEmpty } }
 
@@ -101,6 +105,7 @@ struct ReprintSheet: View {
                 VStack(spacing: 16) {
                     if loading { ProgressView() }
                     if let error { Label(error, systemImage: "xmark.octagon.fill").foregroundStyle(.red) }
+                    if offline { Label("Proxy unavailable. Using cached file details; LANtern cannot verify that the file still exists on the SD card.", systemImage: "wifi.exclamationmark").font(.footnote).foregroundStyle(.orange) }
                     if let info {
                         if let plates = info.plates, plates.count > 1 {
                             Picker("Plate", selection: Binding(get: { plate ?? 1 }, set: { plate = $0; Task { await load() } })) {
@@ -174,9 +179,9 @@ struct ReprintSheet: View {
         defer { loading = false }
         usage = []
         do {
-            let reply = try await store.proxy?.printerFileInfo(printerIP: store.printerIP, accessCode: store.accessCode,
+            guard let proxy = store.proxy else { if !cached() { error = "No proxy is configured and no cached file details are available." }; return }
+            let reply = try await proxy.printerFileInfo(printerIP: store.printerIP, accessCode: store.accessCode,
                                                                path: record.sdPath, plate: plate)
-            guard let reply else { return }
             info = reply
             plate = reply.plate
             let info = reply
@@ -185,8 +190,15 @@ struct ReprintSheet: View {
             mapping = record.mapping?.count == usage.count ? record.mapping ?? [] : FilamentMapper.suggest(needed: usage, trays: trays)
             if mapping.isEmpty { mapping = usage.map { _ in PrinterCommand.externalSpool } }
         } catch {
-            self.error = "The file is no longer on the printer. \(error.localizedDescription)"
+            if !cached() { self.error = "The file details are unavailable: \(error.localizedDescription)" }
         }
+    }
+
+    func cached() -> Bool {
+        guard !record.md5.isEmpty, !record.filaments.isEmpty else { return false }
+        offline = true; usage = record.filaments; md5 = record.md5; plate = record.plate ?? 1
+        mapping = record.mapping?.count == usage.count ? record.mapping ?? [] : FilamentMapper.suggest(needed: usage, trays: trays)
+        return true
     }
 }
 
@@ -240,6 +252,8 @@ struct ImportView: View {
     @State private var transforming = false
     @State private var exportingProfile = false
     @State private var profileDocument: BackupFile?
+    @State private var meshReport: MeshReport?
+    @State private var meshBusy = false
     @AppStorage(SliceOptionsEditor.plateKey) private var bedType = SliceOptionsEditor.defaultPlate
 
     /// Anything that changes the sliced result.
@@ -335,6 +349,7 @@ struct ImportView: View {
                         Label(file.lastPathComponent, systemImage: "doc").font(.footnote).lineLimit(2)
                         if file.pathExtension.lowercased() == "stl" || file.pathExtension.lowercased() == "3mf" && !file.lastPathComponent.lowercased().contains(".gcode.") {
                             Button("Transform / duplicate") { transforming = true }.buttonStyle(.bordered)
+                            Button("Validate mesh") { Task { await validate(file) } }.buttonStyle(.bordered).disabled(meshBusy)
                             Button { painting = true } label: { Label(painted == nil ? "Paint colours" : "Edit colours", systemImage: "paintbrush.pointed") }
                                 .buttonStyle(.bordered)
                         }
@@ -352,6 +367,16 @@ struct ImportView: View {
                     }
                 }
                 if let status { Card { HStack { if busy { ProgressView() }; Text(status) } } }
+                if let meshReport {
+                    Card(title: "Mesh validation", icon: "checkmark.seal") {
+                        Text("\(meshReport.triangles) triangles")
+                        if meshReport.issues.isEmpty { Text("No open, non-manifold or degenerate edges found.").foregroundStyle(.secondary) }
+                        ForEach(meshReport.issues) { issue in Text("\(issue.message) (\(issue.count))").font(.footnote) }
+                        if meshReport.repairable, let file {
+                            Button("Remove degenerate triangles") { Task { await repair(file) } }.buttonStyle(.bordered)
+                        }
+                    }
+                }
                 if let job, !done {
                     PreviewCard(image: preview, prediction: job.prediction, weight: job.weight,
                                 warnings: job.warnings ?? [])
@@ -395,7 +420,7 @@ struct ImportView: View {
         .sheet(isPresented: $transforming) {
             if let file { TransformView(file: file) { data in
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent("lantern-\(UUID().uuidString).3mf")
-                do { try data.write(to: url); self.file = url; job = nil; inspection = nil; inspected = nil }
+                do { try data.write(to: url); self.file = url; job = nil; inspection = nil; inspected = nil; if let model = localModel { try store.saveRevision(model, data: data, name: "Transform") } }
                 catch { status = error.localizedDescription }
             } }
         }
@@ -403,6 +428,7 @@ struct ImportView: View {
             if let file {
                 PaintView(file: file, data: painted, palette: $palette) { data, count in
                     painted = data; paintCount = count; job = nil
+                    if let model = localModel { try? store.saveRevision(model, data: data, name: "Paint") }
                 }
             }
         }
@@ -435,6 +461,25 @@ struct ImportView: View {
     var hasDuplicateSlots: Bool {
         let real = mapping.filter { $0 != PrinterCommand.externalSpool }
         return Set(real).count != real.count
+    }
+
+    var localModel: LocalModel? { file.flatMap { url in store.models.first { store.modelURL($0) == url } } }
+
+    func validate(_ url: URL) async {
+        guard let proxy = store.proxy else { return }; meshBusy = true; defer { meshBusy = false }
+        do { meshReport = try await proxy.validateMesh(name: url.lastPathComponent, data: read(url)) }
+        catch { status = error.localizedDescription }
+    }
+
+    func repair(_ url: URL) async {
+        guard let proxy = store.proxy else { return }
+        let model = localModel
+        do {
+            let data = try await proxy.repairMesh(name: url.lastPathComponent, data: read(url))
+            let target = FileManager.default.temporaryDirectory.appendingPathComponent("repaired-\(url.lastPathComponent)")
+            try data.write(to: target); file = target; meshReport = nil; job = nil
+            if let model { try store.saveRevision(model, data: data, name: "Mesh repair") }
+        } catch { status = error.localizedDescription }
     }
 
     func preflightOK(_ job: SliceJob) -> Bool {
@@ -559,6 +604,7 @@ struct ImportView: View {
                                      md5: up.md5, thumbnail: model?.thumbnail, filaments: job.filamentInfo, plate: job.plate)
             record.preset = preset
             record.modelID = model?.marketplaceIdentity ?? queued.map { "local:\($0.file)" }
+            record.estimatedSeconds = job.prediction
             guard store.launch(record, mapping: mapping, options: options) else {
                 status = store.lastError ?? "Unable to send the print request"
                 return

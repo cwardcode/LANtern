@@ -4,6 +4,7 @@ import SwiftUI
 struct LANternApp: App {
     @StateObject private var store = AppStore()
     @State private var tab = Int(ProcessInfo.processInfo.environment["LANTERN_DOCS_TAB"] ?? "0") ?? 0
+    @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
@@ -16,6 +17,17 @@ struct LANternApp: App {
             }
             .environmentObject(store)
             .tint(.accentGreen)
+            .modifier(AdaptiveTabs())
+            .onChange(of: phase) { if phase == .active { store.importSharedFiles() } }
+            .onAppear { store.importSharedFiles() }
         }
+
+    }
+}
+
+private struct AdaptiveTabs: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 18, *) { content.tabViewStyle(.sidebarAdaptable) }
+        else { content }
     }
 }

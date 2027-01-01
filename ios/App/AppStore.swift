@@ -4,6 +4,8 @@ import Foundation
 import LANternKit
 import Security
 import UserNotifications
+import UniformTypeIdentifiers
+import UIKit
 
 /// The sliced file behind the last print LANtern started.
 struct ActivePrint: Codable {
@@ -50,6 +52,14 @@ final class AppStore: ObservableObject {
     @Published var models: [LocalModel] = []
     @Published var maintenance: [Maintenance] = []
     @Published var costs = CostSettings()
+    @Published var alertSettings: [UUID: AlertSettings] = [:] { didSet { persist(JSONFile<[UUID: AlertSettings]>(Self.docs.appendingPathComponent("alerts.json")), alertSettings) } }
+    @Published var sensors: [UUID: SensorSettings] = [:] { didSet {
+        var safe = sensors
+        for id in safe.keys { safe[id]?.token = "" }
+        persist(JSONFile<[UUID: SensorSettings]>(Self.docs.appendingPathComponent("sensors.json")), safe)
+    } }
+    @Published var sensorReadings: [UUID: SensorReading] = [:]
+    @Published var revisions: [ModelRevision] = [] { didSet { persist(JSONFile<[ModelRevision]>(Self.docs.appendingPathComponent("revisions.json")), revisions) } }
     @Published var serviceChecks: [String: Date] = [:]
     @Published var serviceFailures: [String: String] = [:]
     @Published var proxyTelemetry: [UUID: ProxyClient.PrinterTelemetry] = [:]
@@ -141,6 +151,9 @@ final class AppStore: ObservableObject {
         models = read(JSONFile<[LocalModel]>(modelFile), [])
         maintenance = read(JSONFile<[Maintenance]>(maintenanceFile), [])
         costs = read(JSONFile<CostSettings>(costsFile), CostSettings())
+        alertSettings = read(JSONFile<[UUID: AlertSettings]>(Self.docs.appendingPathComponent("alerts.json")), [:])
+        sensors = read(JSONFile<[UUID: SensorSettings]>(Self.docs.appendingPathComponent("sensors.json")), [:])
+        revisions = read(JSONFile<[ModelRevision]>(Self.docs.appendingPathComponent("revisions.json")), [])
         downloads = read(JSONFile<[ModelDownloadItem]>(downloadFile), [])
         for i in downloads.indices where downloads[i].state == .downloading {
             downloads[i].state = .failed
@@ -166,6 +179,7 @@ final class AppStore: ObservableObject {
             }
         }
         liveActivity.observe()
+        _ = WatchBridge.shared
         #if DEBUG
         if ProcessInfo.processInfo.environment["LANTERN_DOCS"] == "1" {
             let p = PrinterProfile(name: "X1 Carbon", ip: "192.0.2.10", serial: "DEMO123", proxyURL: "http://192.0.2.20:8787")
@@ -203,6 +217,7 @@ final class AppStore: ObservableObject {
                 try? await Task.sleep(for: .seconds(10))
                 self?.expireSubmissions()
                 if let self { await self.refreshProxyTelemetry() }
+                if let self, let id = self.selectedPrinter, self.sensors[id] != nil { await self.refreshSensor() }
                 if self?.journalCaptures == true, let id = self?.selectedPrinter,
                    let record = self?.history.first(where: { $0.printerID == id && $0.started != nil && Date().timeIntervalSince($0.date) < 7200 }) {
                     self?.syncJournal(record.id, printer: id)
@@ -419,6 +434,59 @@ final class AppStore: ObservableObject {
         downloads[i].savedModel = model.id
     }
 
+    func saveRevision(_ model: LocalModel, data: Data, name: String) throws {
+        let dir = Self.docs.appendingPathComponent("revisions")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let revision = ModelRevision(model: model.id, name: name, file: "\(UUID().uuidString).3mf")
+        try data.write(to: dir.appendingPathComponent(revision.file), options: .atomic)
+        revisions.insert(revision, at: 0)
+    }
+
+    func importSharedFiles() {
+        if let pasteboard = UIPasteboard(name: UIPasteboard.Name("com.cwardcode.lantern.import"), create: false) {
+            for item in pasteboard.items {
+                guard let data = item[UTType.data.identifier] as? Data,
+                      let name = item[UTType.plainText.identifier] as? String ?? (item[UTType.plainText.identifier] as? Data).flatMap({ String(data: $0, encoding: .utf8) }) else { continue }
+                let temp = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+                do { try data.write(to: temp); try addModel(temp, name: name); try FileManager.default.removeItem(at: temp) }
+                catch { saveError = "Shared model import failed: \(error.localizedDescription)" }
+            }
+            pasteboard.items = []
+        }
+        guard let dir = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.com.cwardcode.lantern")?.appendingPathComponent("shared-imports"),
+              let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else { return }
+        for file in files {
+            do { try addModel(file, name: file.lastPathComponent); try FileManager.default.removeItem(at: file) }
+            catch { saveError = "Shared model import failed: \(error.localizedDescription)" }
+        }
+    }
+
+    func revisionURL(_ revision: ModelRevision) -> URL {
+        Self.docs.appendingPathComponent("revisions").appendingPathComponent(revision.file)
+    }
+
+    func refreshSensor() async {
+        guard let id = selectedPrinter, let setting = sensors[id], let url = URL(string: setting.url), !setting.url.isEmpty else { return }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 10
+        let token = Keychain.get("sensorToken.\(id.uuidString)") ?? setting.token
+        if !token.isEmpty { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        do {
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { throw URLError(.badServerResponse) }
+            let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+            let attrs = object["attributes"] as? [String: Any] ?? object
+            func value(_ key: String) -> Double? {
+                let raw = attrs[key] ?? object[key]
+                if let n = raw as? Double { return n }
+                if let n = raw as? Int { return Double(n) }
+                return (raw as? String).flatMap(Double.init)
+            }
+            sensorReadings[id] = SensorReading(temperature: value(setting.temperature), humidity: value(setting.humidity))
+            checkService("Room sensor", success: true)
+        } catch { checkService("Room sensor", success: false, message: error.localizedDescription) }
+    }
+
     func removeDownload(_ id: UUID) throws {
         guard let item = downloads.first(where: { $0.id == id }), item.state != .downloading else { return }
         let dir = Self.docs.appendingPathComponent("downloads").appendingPathComponent(id.uuidString)
@@ -591,7 +659,7 @@ final class AppStore: ObservableObject {
                 self.warnLowFilament(printer: id, state: state)
                 if let profile = self.printers.first(where: { $0.id == id }), state.isPaused && state.stage == 6, !self.warnedRunout.contains(id) {
                     self.warnedRunout.insert(id)
-                    self.notify("Filament ran out · \(profile.display)", "Check the AMS and printer screen before resuming.")
+                    self.notify("Filament ran out · \(profile.display)", "Check the AMS and printer screen before resuming.", printer: id)
                 } else if !state.isPaused { self.warnedRunout.remove(id) }
             }
         }
@@ -608,6 +676,7 @@ final class AppStore: ObservableObject {
     private func setSnapshot(_ id: UUID, status: PrinterStatus? = nil, connected: Bool? = nil, error: String? = nil) {
         var snapshot = snapshots[id] ?? PrinterSnapshot()
         if let status { snapshot.status = status; if status.telemetry { snapshot.received = Date() } }
+        if let status, selectedPrinter == id { WatchBridge.shared.send(name: activePrinter?.display ?? "Printer", state: status.gcodeState, percent: status.percent) }
         if let connected { snapshot.connected = connected }
         if let error { snapshot.error = error } else if connected == true { snapshot.error = nil }
         snapshots[id] = snapshot
@@ -618,12 +687,14 @@ final class AppStore: ObservableObject {
         }
     }
 
-    private func notify(_ title: String, _ body: String) {
+    private func notify(_ title: String, _ body: String, printer: UUID? = nil) {
         let defaults = UserDefaults.standard
-        if title.contains("finished") && defaults.object(forKey: "alertsFinished") != nil && !defaults.bool(forKey: "alertsFinished") { return }
-        if title.contains("failed") && defaults.object(forKey: "alertsFailed") != nil && !defaults.bool(forKey: "alertsFailed") { return }
-        if title.contains("ran out") && defaults.object(forKey: "alertsRunout") != nil && !defaults.bool(forKey: "alertsRunout") { return }
-        if defaults.bool(forKey: "quietHours") {
+        let id = printer ?? selectedPrinter
+        let settings = id.flatMap { alertSettings[$0] }
+        if title.contains("finished") && !(settings?.finished ?? (defaults.object(forKey: "alertsFinished") == nil || defaults.bool(forKey: "alertsFinished"))) { return }
+        if title.contains("failed") && !(settings?.failed ?? (defaults.object(forKey: "alertsFailed") == nil || defaults.bool(forKey: "alertsFailed"))) { return }
+        if title.contains("ran out") && !(settings?.runout ?? (defaults.object(forKey: "alertsRunout") == nil || defaults.bool(forKey: "alertsRunout"))) { return }
+        if settings?.quiet ?? defaults.bool(forKey: "quietHours") {
             let hour = Calendar.current.component(.hour, from: Date())
             if hour >= 22 || hour < 7 { return }
         }
@@ -632,6 +703,15 @@ final class AppStore: ObservableObject {
         content.body = body
         content.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        if let minutes = settings?.escalationMinutes, minutes > 0, title.contains("failed") || title.contains("paused"), let id {
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(minutes * 60))
+                guard let self, let state = self.snapshots[id]?.status.gcodeState, state == "FAILED" || state == "PAUSE" else { return }
+                let again = UNMutableNotificationContent(); again.title = "Still needs attention"; again.body = title
+                again.sound = .default
+                try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: again, trigger: nil))
+            }
+        }
     }
 
     /// Warn once per slot when AMS reports low filament, and when a tracked spool drops below its threshold.
@@ -643,7 +723,7 @@ final class AppStore: ObservableObject {
         let low = Set(trays.map(\.id))
         let previous = warnedLowSlots[printer] ?? []
         for t in trays where !previous.contains(t.id) {
-            notify("Filament running low · \(printers.first { $0.id == printer }?.display ?? "Printer")", "AMS \(t.amsId + 1) slot \(t.trayId + 1) (\(t.type)) is at \(t.remain)%.")
+            notify("Filament running low · \(printers.first { $0.id == printer }?.display ?? "Printer")", "AMS \(t.amsId + 1) slot \(t.trayId + 1) (\(t.type)) is at \(t.remain)%.", printer: printer)
         }
         warnedLowSlots[printer] = low
     }
@@ -682,7 +762,7 @@ final class AppStore: ObservableObject {
         if let id = selectedPrinter { UserDefaults.standard.set(try? JSONEncoder().encode(active), forKey: "activePrint.\(id.uuidString)") }
         if journalCaptures { captureTimeline(record.id, stage: "Start", printer: selectedPrinter) }
         for s in scopedInventory.lowSpools where s.slot != nil {
-            notify("Spool running low", "\(s.name) has about \(Int(s.remainingGrams)) g left.")
+            notify("Spool running low", "\(s.name) has about \(Int(s.remainingGrams)) g left.", printer: selectedPrinter)
         }
         return true
     }
@@ -841,7 +921,7 @@ final class AppStore: ObservableObject {
         }
         guard let (title, body) = text else { return }
         let name = printers.first { $0.id == (printer ?? selectedPrinter) }?.display ?? "Printer"
-        notify("\(title) · \(name)", body)
+        notify("\(title) · \(name)", body, printer: printer)
     }
 
     @discardableResult

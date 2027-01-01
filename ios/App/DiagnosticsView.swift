@@ -1,10 +1,13 @@
 import LANternKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct DiagnosticsView: View {
     @EnvironmentObject var store: AppStore
     @State private var results: [String] = []
     @State private var busy = false
+    @State private var bundle = false
+    @State private var document: BackupFile?
 
     var body: some View {
         Form {
@@ -12,6 +15,14 @@ struct DiagnosticsView: View {
                 Text("Checks proxy reachability and authentication, printer MQTT, SD card, camera, and APNs setup. No print or motion commands are sent.")
                 Button("Run checks") { Task { await run() } }.disabled(busy)
                 if busy { ProgressView() }
+                Button("Export support bundle") {
+                    var data: [String: Any] = ["app": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown",
+                                                "firmware": store.status.firmwareVersion, "printer": store.activePrinter?.display ?? "", "results": results,
+                                                "filament": store.status.ams.flatMap(\.trays).map(\.type)]
+                    if let job = store.lastSlice { data["slicerFilaments"] = job.filaments; data["slicerPlate"] = job.plate ?? 1 }
+                    if let url = URL(string: store.proxyURL) { data["proxyHost"] = url.host ?? "" }
+                    if let encoded = try? JSONSerialization.data(withJSONObject: data, options: .prettyPrinted) { document = BackupFile(data: encoded); bundle = true }
+                }
             }
             Section("Hardware verification") {
                 NavigationLink("Supervised hardware checklist") { HardwareChecklistView() }
@@ -31,6 +42,7 @@ struct DiagnosticsView: View {
                 }
             }
         }.navigationTitle("Diagnostics")
+            .fileExporter(isPresented: $bundle, document: document, contentType: .json, defaultFilename: "LANtern-support") { _ in }
     }
 
     func run() async {

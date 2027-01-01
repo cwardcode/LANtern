@@ -142,6 +142,76 @@ def objects(data, filename):
         return result
 
 
+def validate(data, filename):
+    found = objects(data, filename)
+    issues = []
+    triangles = 0
+    for obj in found:
+        verts = obj["vertices"]; tris = obj["triangles"]; triangles += len(tris)
+        edges = {}; degenerate = 0; thin = 0; graph = {}
+        for tri in tris:
+            a, b, c = tri["v"]
+            for x in (a,b,c): graph.setdefault(x,set()).update({a,b,c}-{x})
+            if len({a,b,c}) < 3 or not any(abs((verts[b][i]-verts[a][i])*(verts[c][j]-verts[a][j]) -
+                (verts[b][j]-verts[a][j])*(verts[c][i]-verts[a][i])) > 1e-10 for i,j in ((0,1),(1,2),(2,0))):
+                degenerate += 1
+            for x,y in ((a,b),(b,c),(c,a)):
+                if 0 < math.dist(verts[x],verts[y]) < 0.2: thin += 1
+                edge = tuple(sorted((tuple(round(n,6) for n in verts[x]), tuple(round(n,6) for n in verts[y]))))
+                edges[edge] = edges.get(edge,0)+1
+        unseen = set(graph); components = 0
+        while unseen:
+            components += 1; stack = [unseen.pop()]
+            while stack:
+                for n in graph.get(stack.pop(),set()) & unseen: unseen.remove(n); stack.append(n)
+        extent = max(max(v[i] for v in verts)-min(v[i] for v in verts) for i in range(3)) if verts else 0
+        for code, count, message in (
+            ("degenerate", degenerate, "Degenerate triangles can be removed safely."),
+            ("open", sum(n == 1 for n in edges.values()), "Open edges may indicate holes; inspect before printing."),
+            ("nonmanifold", sum(n > 2 for n in edges.values()), "Edges shared by more than two triangles may need manual repair."),
+            ("disconnected", max(0,components-1), "Disconnected shells were found; confirm they are intentional."),
+            ("thin", thin, "Very short edges may be thinner than a typical nozzle; inspect them."),
+            ("units", int(extent > 1000 or 0 < extent < 1), "Model size is suspicious; verify millimetres before slicing.")):
+            if count: issues.append({"object":obj["id"], "code":code, "message":message, "count":count})
+    return {"issues":issues, "triangles":triangles, "repairable":any(i["code"]=="degenerate" for i in issues)}
+
+
+def repair(data, filename):
+    if filename.lower().endswith(".stl"):
+        obj = _stl(data); out = io.BytesIO(); vertices = obj["vertices"]
+        good = []
+        for tri in obj["triangles"]:
+            a,b,c = tri["v"]
+            if len({a,b,c}) == 3 and any(abs((vertices[b][i]-vertices[a][i])*(vertices[c][j]-vertices[a][j]) -
+                (vertices[b][j]-vertices[a][j])*(vertices[c][i]-vertices[a][i])) > 1e-10 for i,j in ((0,1),(1,2),(2,0))):
+                good.append(tri)
+        if not good: raise ValueError("No usable triangles remain.")
+        out.write(b"LANtern repaired mesh".ljust(80,b"\0")); out.write(struct.pack("<I",len(good)))
+        for tri in good:
+            coords = [n for i in tri["v"] for n in vertices[i]]
+            out.write(struct.pack("<12fH",0,0,0,*coords,0))
+        return out.getvalue()
+    if not zipfile.is_zipfile(io.BytesIO(data)): raise ValueError("Repair supports STL and 3MF.")
+    source, output = io.BytesIO(data), io.BytesIO()
+    with zipfile.ZipFile(source) as z, zipfile.ZipFile(output,"w",zipfile.ZIP_DEFLATED) as out:
+        for item in z.infolist():
+            content = z.read(item)
+            if item.filename.lower().endswith(".model"):
+                root = ET.fromstring(content)
+                for mesh in root.iter():
+                    if tag(mesh) != "mesh": continue
+                    verts, tris = _mesh(mesh)
+                    for group in children(mesh,"triangles"):
+                        for tri in list(group):
+                            a,b,c = [int(tri.get(k)) for k in ("v1","v2","v3")]
+                            if len({a,b,c}) < 3 or not any(abs((verts[b][i]-verts[a][i])*(verts[c][j]-verts[a][j]) -
+                                (verts[b][j]-verts[a][j])*(verts[c][i]-verts[a][i])) > 1e-10 for i,j in ((0,1),(1,2),(2,0))):
+                                group.remove(tri)
+                content = ET.tostring(root,encoding="utf-8",xml_declaration=True)
+            out.writestr(item,content)
+    return output.getvalue()
+
+
 def _element(parent, tag_name, **attrs):
     return ET.SubElement(parent, tag_name, {k: str(v) for k, v in attrs.items()})
 

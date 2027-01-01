@@ -37,4 +37,14 @@ final class ModelDownloadTests: XCTestCase {
         XCTAssertFalse(stale.canReviewResume)
         XCTAssertTrue(stale.unknown.contains("unknown"))
     }
+
+    func testAnalyticsExcludesUnstartedAndKeepsEstimates() {
+        var a = PrintRecord(title: "A", source: "import", sdPath: "a", md5: "m")
+        a.state = .finished; a.started = Date().addingTimeInterval(-3600); a.ended = Date(); a.estimatedSeconds = 1800
+        var b = PrintRecord(title: "B", source: "import", sdPath: "b", md5: "m")
+        b.state = .unconfirmed
+        let stats = Analytics.summarize([a,b])
+        XCTAssertEqual(stats.finished, 1); XCTAssertEqual(stats.hours, 1, accuracy: 0.01)
+        XCTAssertEqual(stats.estimatedHours, 0.5, accuracy: 0.01); XCTAssertEqual(stats.rate, 1)
+    }
 }

@@ -39,6 +39,9 @@ struct SpoolDetails: View {
                 if let seen = current.lastSeen { LabeledContent("Last seen", value: seen.formatted(date: .abbreviated, time: .shortened)) }
                 if !current.vendor.isEmpty { LabeledContent("Vendor", value: current.vendor) }
                 if let price = current.price { LabeledContent("Purchase price", value: price.formatted(.currency(code: Locale.current.currency?.identifier ?? "USD"))) }
+                if current.reorderThreshold > 0 && current.remainingGrams <= current.reorderThreshold {
+                    Label("Reorder soon · \(current.vendor.isEmpty ? current.name : current.vendor)", systemImage: "cart").foregroundStyle(.orange)
+                }
                 if let purchase = current.purchased { LabeledContent("Purchased", value: purchase.formatted(date: .abbreviated, time: .omitted)) }
                 if !current.profile.isEmpty { LabeledContent("Profile", value: current.profile) }
                 if let k = current.kValue { LabeledContent("K value", value: String(format: "%.3f", k)) }

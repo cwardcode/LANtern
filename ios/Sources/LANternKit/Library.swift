@@ -45,10 +45,12 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
     public var brokerAcknowledged = false
     public var lastLayer = 0
     public var lastTotalLayers = 0
+    public var estimatedSeconds: Int?
+    public var firstLayerReview: String?
 
     enum CodingKeys: String, CodingKey {
         case id, date, title, source, sdPath, md5, thumbnail, filaments, plate, state, started, ended, progress, reason
-        case sequenceID, spoolIDs, deductedGrams, usageOverride, preset, mapping, printerID, cost, notes, uploadConfirmed, photos, modelID, quality, captures, lastTelemetry, recoveryNote, lastSent, requestSent, brokerAcknowledged, lastLayer, lastTotalLayers
+        case sequenceID, spoolIDs, deductedGrams, usageOverride, preset, mapping, printerID, cost, notes, uploadConfirmed, photos, modelID, quality, captures, lastTelemetry, recoveryNote, lastSent, requestSent, brokerAcknowledged, lastLayer, lastTotalLayers, estimatedSeconds, firstLayerReview
     }
 
     public init(from decoder: Decoder) throws {
@@ -81,6 +83,8 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
         brokerAcknowledged = try c.decodeIfPresent(Bool.self, forKey: .brokerAcknowledged) ?? false
         lastLayer = try c.decodeIfPresent(Int.self, forKey: .lastLayer) ?? 0
         lastTotalLayers = try c.decodeIfPresent(Int.self, forKey: .lastTotalLayers) ?? 0
+        estimatedSeconds = try c.decodeIfPresent(Int.self, forKey: .estimatedSeconds)
+        firstLayerReview = try c.decodeIfPresent(String.self, forKey: .firstLayerReview)
     }
 
     public init(date: Date = Date(), title: String, source: String, sdPath: String, md5: String,
@@ -170,6 +174,7 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
         lastSent = nil; requestSent = false
         brokerAcknowledged = false
         lastLayer = 0; lastTotalLayers = 0
+        estimatedSeconds = nil; firstLayerReview = nil
     }
 }
 
@@ -265,11 +270,12 @@ public struct Spool: Codable, Identifiable, Hashable, Sendable {
     public var purchased: Date?
     public var archived = false
     public var lastSeen: Date?
+    public var reorderThreshold = 0.0
 
     enum CodingKeys: String, CodingKey {
         case id, name, material, colorHex, totalGrams, remainingGrams, slot, printerID, tagUID, trayUUID,
              detectedMaterial, detectedColor, autoDetected, lastReportedRemain, profile, kValue, manualWeight,
-             vendor, price, purchased, archived, lastSeen
+             vendor, price, purchased, archived, lastSeen, reorderThreshold
     }
 
     public init(from decoder: Decoder) throws {
@@ -292,6 +298,7 @@ public struct Spool: Codable, Identifiable, Hashable, Sendable {
         purchased = try c.decodeIfPresent(Date.self, forKey: .purchased)
         archived = try c.decodeIfPresent(Bool.self, forKey: .archived) ?? false
         lastSeen = try c.decodeIfPresent(Date.self, forKey: .lastSeen)
+        reorderThreshold = try c.decodeIfPresent(Double.self, forKey: .reorderThreshold) ?? 0
     }
 
     public init(name: String, material: String, colorHex: String, totalGrams: Double = 1000,

@@ -1,0 +1,6 @@
+include:
+  - project.yml
+targets:
+  LANtern:
+    dependencies:
+      - target: LANternWatch

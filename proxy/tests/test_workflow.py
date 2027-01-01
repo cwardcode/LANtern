@@ -159,6 +159,17 @@ def test_monitor_accepts_paho_v2_reason_code(monkeypatch):
     assert not watcher.connected and len(client.calls) == 2
 
 
+def test_mesh_validation_and_repair(tmp_path):
+    data = bytearray(84 + 50 * 2); struct.pack_into("<I", data, 80, 2)
+    struct.pack_into("<12fH", data, 84, 0,0,0, 0,0,0, 1,0,0, 0,1,0, 0)
+    struct.pack_into("<12fH", data, 134, 0,0,0, 0,0,0, 0,0,0, 0,0,0, 0)
+    result = mesh.validate(bytes(data), "m.stl")
+    assert any(i["code"] == "degenerate" for i in result["issues"])
+    assert result["repairable"]
+    repaired = mesh.repair(bytes(data), "m.stl")
+    assert struct.unpack_from("<I", repaired, 80)[0] == 1
+
+
 def test_color_cache_changes_and_cli_flags(tmp_path, monkeypatch):
     src = tmp_path / "a.stl"; src.write_bytes(stl())
     key = jobs.cache_key(src, "M", "P", ["A", "A"], {}, colors=["#FFFFFF", "#FF0000"])

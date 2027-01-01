@@ -11,6 +11,7 @@ struct DashboardView: View {
     @State private var usage: PrintRecord?
     @State private var setup = false
     @State private var recovery: PrintRecord?
+    @State private var firstLayer: PrintRecord?
 
     enum TempTarget: String, Identifiable {
         case nozzle, bed
@@ -44,6 +45,15 @@ struct DashboardView: View {
                         }
                     }
                     jobCard
+                    if s.layer == 1, s.isPrinting, let record = store.history.first(where: { $0.title == s.jobName && $0.started != nil && $0.firstLayerReview == nil }) {
+                        Button("Review first layer") { firstLayer = record }.buttonStyle(.bordered)
+                    }
+                    if let id = store.selectedPrinter, let reading = store.sensorReadings[id] {
+                        Card(title: "Room sensor", icon: "thermometer") {
+                            if let value = reading.temperature { Text("Temperature: \(value, specifier: "%.1f")°") }
+                            if let value = reading.humidity { Text("Humidity: \(value, specifier: "%.0f")%") }
+                        }
+                    }
                     if let record = store.recoveryRecord {
                         Card(title: "Interrupted print", icon: "exclamationmark.triangle") {
                             Text(record.title).font(.subheadline.weight(.semibold))
@@ -94,6 +104,7 @@ struct DashboardView: View {
             .sheet(item: $usage) { UsageSheet(record: $0) }
             .sheet(isPresented: $setup) { SettingsView() }
             .sheet(item: $recovery) { record in NavigationStack { RecoveryView(record: record) } }
+            .sheet(item: $firstLayer) { record in NavigationStack { FirstLayerView(record: record) } }
             .task {
                 if !store.connected { store.connect() }; store.connectAll()
                 #if DEBUG
