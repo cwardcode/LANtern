@@ -13,6 +13,8 @@ struct DashboardView: View {
     @State private var recovery: PrintRecord?
     @State private var firstLayer: PrintRecord?
     @State private var hmsHistory = false
+    @State private var timeline = false
+    @State private var dashboardSettings = false
 
     enum TempTarget: String, Identifiable {
         case nozzle, bed
@@ -55,7 +57,19 @@ struct DashboardView: View {
                             }
                         }
                     }
-                    jobCard
+                    ForEach(store.dashboardCards) { card in
+                        switch card {
+                        case .job: jobCard
+                        case .camera: CameraCard().id(store.selectedPrinter)
+                        case .temperatures: temperatureCard
+                        case .controls: controlsCard
+                        case .activeSpool:
+                            if let tray = store.status.ams.flatMap(\.trays).first(where: { $0.id == store.status.activeTray }) {
+                                Card(title: "Active spool", icon: "square.stack.3d.up") { Text("\(tray.type) · slot \(tray.trayId + 1)") }
+                            }
+                        case .alerts: if !s.hms.isEmpty { alertsCard }
+                        }
+                    }
                     if s.layer == 1, s.isPrinting, let record = store.history.first(where: { $0.title == s.jobName && $0.started != nil && $0.firstLayerReview == nil }) {
                         Button("Review first layer") { firstLayer = record }.buttonStyle(.bordered)
                     }
@@ -93,11 +107,7 @@ struct DashboardView: View {
                             }
                         }
                     }
-                    CameraCard().id(store.selectedPrinter)
-                    temperatureCard
-                    controlsCard
                     optionsLink
-                    if !s.hms.isEmpty { alertsCard }
                 }
                 .padding()
             }
@@ -108,6 +118,10 @@ struct DashboardView: View {
                     Button { showTools = true } label: { Image(systemName: "wrench.and.screwdriver") }.accessibilityLabel("Printer tools")
                 }
                 ToolbarItem(placement: .topBarTrailing) { StatusPill(text: stateLabel, color: stateColor) }
+                ToolbarItem(placement: .topBarTrailing) { Menu {
+                    Button("Printer timeline") { timeline = true }
+                    Button("Customize dashboard") { dashboardSettings = true }
+                } label: { Label("Dashboard options", systemImage: "ellipsis.circle") } }
             }
             .sheet(isPresented: $showTools) { ToolsView() }
             .sheet(isPresented: $skipping) { SkipObjectsSheet() }
@@ -117,6 +131,8 @@ struct DashboardView: View {
             .sheet(item: $recovery) { record in NavigationStack { RecoveryView(record: record) } }
             .sheet(item: $firstLayer) { record in NavigationStack { FirstLayerView(record: record) } }
             .sheet(isPresented: $hmsHistory) { NavigationStack { HMSHistoryView() } }
+            .sheet(isPresented: $timeline) { NavigationStack { TimelineViewScreen() } }
+            .sheet(isPresented: $dashboardSettings) { NavigationStack { DashboardSettingsView() } }
             .task {
                 if !store.connected { store.connect() }; store.connectAll()
                 #if DEBUG

@@ -90,6 +90,8 @@ struct SettingsView: View {
                 }
                 Section("Printer care") { NavigationLink("Maintenance reminders") { MaintenanceView() } }
                 Section("Support") {
+                    NavigationLink("Knowledge base") { KnowledgeView() }
+                    NavigationLink("Offline help") { HelpView() }
                     NavigationLink("Diagnostics") { DiagnosticsView() }
                     NavigationLink("Backup & restore") { BackupView() }
                     NavigationLink("Firmware updates") { FirmwareView() }

@@ -56,4 +56,14 @@ final class ModelDownloadTests: XCTestCase {
         XCTAssertFalse(profile.matches("Bambu Lab A1"))
         XCTAssertEqual(SearchCache.key("Cube", "popular", false), SearchCache.key("cube", "popular", false))
     }
+
+    func testWorkspaceModelsRoundTrip() throws {
+        let id = UUID()
+        let event = PrinterEvent(printer: id, title: "MQTT connected")
+        let reading = AMSReading(printer: id, unit: 0, humidity: 25, temperature: 26)
+        let bundle = ModelBundle(model: UUID())
+        XCTAssertEqual(try JSONDecoder().decode(PrinterEvent.self, from: JSONEncoder().encode(event)).title, event.title)
+        XCTAssertEqual(try JSONDecoder().decode(AMSReading.self, from: JSONEncoder().encode(reading)).humidity, 25)
+        XCTAssertEqual(try JSONDecoder().decode(ModelBundle.self, from: JSONEncoder().encode(bundle)).model, bundle.model)
+    }
 }

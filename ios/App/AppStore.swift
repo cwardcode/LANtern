@@ -23,6 +23,12 @@ final class AppStore: ObservableObject {
     @Published var lastError: String?
     @Published var saveError: String?
     @Published var heartbeat = Date()
+    @Published var timeline: [PrinterEvent] = [] { didSet { persist(JSONFile<[PrinterEvent]>(Self.docs.appendingPathComponent("timeline.json")), timeline) } }
+    @Published var amsReadings: [AMSReading] = [] { didSet { persist(JSONFile<[AMSReading]>(Self.docs.appendingPathComponent("ams-readings.json")), amsReadings) } }
+    @Published var dashboard: [UUID: [DashboardCard]] = [:] { didSet { persist(JSONFile<[UUID: [DashboardCard]]>(Self.docs.appendingPathComponent("dashboard.json")), dashboard) } }
+    @Published var bundles: [ModelBundle] = [] { didSet { persist(JSONFile<[ModelBundle]>(Self.docs.appendingPathComponent("bundles.json")), bundles) } }
+    @Published var knowledge: [KnowledgeEntry] = [] { didSet { persist(JSONFile<[KnowledgeEntry]>(Self.docs.appendingPathComponent("knowledge.json")), knowledge) } }
+    @Published var help: [HelpPage] = [] { didSet { persist(JSONFile<[HelpPage]>(Self.docs.appendingPathComponent("help.json")), help) } }
     private var lastConnectAttempt: Date?
 
     @Published var printerIP = UserDefaults.standard.string(forKey: "ip") ?? ""
@@ -131,6 +137,36 @@ final class AppStore: ObservableObject {
         if success { serviceChecks[key] = Date(); serviceFailures[key] = nil }
         else { serviceFailures[key] = message }
     }
+
+    func event(_ printer: UUID, _ title: String, _ detail: String = "") {
+        timeline.insert(PrinterEvent(printer: printer, title: title, detail: detail), at: 0)
+        if timeline.count > 500 { timeline.removeLast(timeline.count - 500) }
+    }
+
+    func recordAMS(_ printer: UUID, _ report: [String: Any]) {
+        guard let root = (report["print"] as? [String: Any])?["ams"] as? [String: Any],
+              let units = root["ams"] as? [[String: Any]] else { return }
+        for unit in units {
+            guard let id = PrinterStatus.int(unit["id"]), let raw = unit["humidity_raw"] ?? unit["humidity"] else { continue }
+            let humidity = PrinterStatus.int(raw)
+            let temp = PrinterStatus.double(unit["temp"])
+            if let last = amsReadings.first(where: { $0.printer == printer && $0.unit == id }),
+               Date().timeIntervalSince(last.date) < 60 { continue }
+            amsReadings.insert(AMSReading(printer: printer, unit: id, humidity: humidity, temperature: temp), at: 0)
+        }
+        if amsReadings.count > 2000 { amsReadings.removeLast(amsReadings.count - 2000) }
+    }
+
+    var dashboardCards: [DashboardCard] { selectedPrinter.flatMap { dashboard[$0] } ?? DashboardCard.defaults }
+
+    func bundle(_ model: LocalModel) -> ModelBundle {
+        bundles.first { $0.model == model.id } ?? ModelBundle(model: model.id)
+    }
+
+    func saveBundle(_ bundle: ModelBundle) {
+        if let i = bundles.firstIndex(where: { $0.model == bundle.model }) { bundles[i] = bundle }
+        else { bundles.append(bundle) }
+    }
     var scopedInventory: Inventory {
         var scoped = inventory
         scoped.spools = scoped.spools.filter { !$0.archived && ($0.printerID == selectedPrinter || $0.printerID == nil && selectedPrinter == printers.first?.id) }
@@ -164,6 +200,12 @@ final class AppStore: ObservableObject {
         calibrations = read(JSONFile<[CalibrationEntry]>(Self.docs.appendingPathComponent("calibrations.json")), [])
         hmsHistory = read(JSONFile<[HMSRecord]>(Self.docs.appendingPathComponent("hms-history.json")), [])
         searchCache = read(JSONFile<[SearchCache]>(Self.docs.appendingPathComponent("search-cache.json")), [])
+        timeline = read(JSONFile<[PrinterEvent]>(Self.docs.appendingPathComponent("timeline.json")), [])
+        amsReadings = read(JSONFile<[AMSReading]>(Self.docs.appendingPathComponent("ams-readings.json")), [])
+        dashboard = read(JSONFile<[UUID: [DashboardCard]]>(Self.docs.appendingPathComponent("dashboard.json")), [:])
+        bundles = read(JSONFile<[ModelBundle]>(Self.docs.appendingPathComponent("bundles.json")), [])
+        knowledge = read(JSONFile<[KnowledgeEntry]>(Self.docs.appendingPathComponent("knowledge.json")), [])
+        help = read(JSONFile<[HelpPage]>(Self.docs.appendingPathComponent("help.json")), [])
         downloads = read(JSONFile<[ModelDownloadItem]>(downloadFile), [])
         for i in downloads.indices where downloads[i].state == .downloading {
             downloads[i].state = .failed
@@ -671,6 +713,7 @@ final class AppStore: ObservableObject {
                 guard let self else { return }
                 guard self.clients[id] === c else { return }
                 self.setSnapshot(id, connected: ack == .accept)
+                self.event(id, ack == .accept ? "MQTT connected" : "MQTT refused")
                 if ack == .accept {
                     if self.selectedPrinter == id { self.lastError = nil }
                     let known = self.printers.first(where: { $0.id == id })?.serial ?? deviceSerial
@@ -685,6 +728,7 @@ final class AppStore: ObservableObject {
             Task { @MainActor in
                 guard let self, self.clients[id] === c else { return }
                 self.setSnapshot(id, connected: false)
+                self.event(id, "MQTT disconnected")
                 for i in self.library.history.indices where self.library.history[i].printerID == id &&
                     self.library.history[i].started != nil && !self.library.history[i].terminal {
                     self.library.history[i].recoveryNote = "Connection lost; waiting for fresh printer status. The outcome is unknown."
@@ -720,7 +764,12 @@ final class AppStore: ObservableObject {
                 let before = self.snapshots[id]?.status.gcodeState ?? "IDLE"
                 var state = self.snapshots[id]?.status ?? PrinterStatus()
                 state.apply(report: obj)
+                if state.stateReported && before != state.gcodeState { self.event(id, "Printer: \(state.gcodeState)", state.jobName) }
+                self.recordAMS(id, obj)
                 if let p = obj["print"] as? [String: Any], p["hms"] is [Any] {
+                    for entry in state.hms where !self.hmsHistory.contains(where: { $0.printer == id && $0.attr == entry.attr && $0.code == entry.code && $0.cleared == nil }) {
+                        self.event(id, "HMS alert", String(format: "%08X_%08X", entry.attr, entry.code))
+                    }
                     self.trackHMS(id, state.hms)
                 }
                 let trays = PrinterStatus.reportedTrays(obj)

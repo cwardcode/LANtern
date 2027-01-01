@@ -13,6 +13,7 @@ struct AMSView: View {
     @State private var editing: AMSTray?
     @State private var dryingUnit: Int?
     @State private var replacement: SpoolReplacement?
+    @State private var trends = false
 
     var body: some View {
         NavigationStack {
@@ -84,6 +85,8 @@ struct AMSView: View {
             }
             .screenBackground()
             .navigationTitle("Filament")
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Trends") { trends = true } } }
+            .sheet(isPresented: $trends) { NavigationStack { AMSTrendsView() } }
             .sheet(item: $editing) { TrayEditor(tray: $0) }
             .sheet(item: $replacement) { item in ReplacementSheet(replacement: item) }
             .sheet(item: Binding(get: { dryingUnit.map { DryingUnit(id: $0) } }, set: { dryingUnit = $0?.id })) { DryingSheet(unit: $0.id) }

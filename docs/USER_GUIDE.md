@@ -72,3 +72,9 @@ LANtern supports VoiceOver labels for primary actions, text-based states alongsi
 - **HMS resolution:** tap **What to check** on an alert for safe guidance and notes. **Alert history** records first/last sightings, recurrences and clearing when the printer explicitly reports an empty list.
 - **Calibration history:** Tools → **Calibration history** records requests and manual results/notes. A request is not proof that calibration completed.
 - **Offline model cache:** recent search results and thumbnails are cached for seven days. When search fails, LANtern shows cached results and labels them as potentially stale.
+- **Printer timeline:** dashboard menu → **Printer timeline** shows local state transitions, reconnects, HMS events and manual notes.
+- **AMS trends:** Filament → **Trends** charts humidity and temperature from reports received by the phone. It does not request extra printer commands.
+- **Dashboard:** dashboard menu → **Customize dashboard** hides or reorders cards for the selected printer.
+- **Model bundles:** swipe a local model → **Project bundle** to save notes, a preset and reference links alongside revisions.
+- **Knowledge base:** Settings → **Knowledge base** stores personally verified notes searchable by title, text or model/HMS tag.
+- **Offline help:** Settings → **Offline help** caches selected Bambu guide text for later reading; it is labeled with its fetch date.

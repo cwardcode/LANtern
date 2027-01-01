@@ -272,14 +272,14 @@ public struct PrinterStatus: Equatable, Sendable {
     // The printer reports fan speed on a 0-15 scale.
     static func fanPercent(_ raw: Int) -> Int { Int((Double(raw) / 15.0 * 100).rounded()) }
 
-    static func int(_ v: Any?) -> Int? {
+    public static func int(_ v: Any?) -> Int? {
         if let i = v as? Int { return i }
         if let s = v as? String { return Int(s) }
         if let d = v as? Double { return Int(d) }
         return nil
     }
 
-    static func double(_ v: Any?) -> Double? {
+    public static func double(_ v: Any?) -> Double? {
         if let d = v as? Double { return d }
         if let i = v as? Int { return Double(i) }
         if let s = v as? String { return Double(s) }

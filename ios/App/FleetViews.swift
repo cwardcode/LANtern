@@ -111,6 +111,7 @@ struct LocalLibraryView: View {
     @State private var editing: LocalModel?
     @State private var opening: URL?
     @State private var revisions: LocalModel?
+    @State private var bundle: LocalModel?
 
     var body: some View {
         List {
@@ -126,6 +127,7 @@ struct LocalLibraryView: View {
                 .swipeActions {
                     Button("Edit") { editing = model }
                     Button("Revisions") { revisions = model }
+                    Button("Project bundle") { bundle = model }
                     Button("Delete", role: .destructive) { store.removeModel(model) }
                 }
             }
@@ -150,6 +152,7 @@ struct LocalLibraryView: View {
         .sheet(item: $editing) { model in ModelEditor(model: model) }
         .sheet(item: $opening) { url in NavigationStack { ImportView(file: url) } }
         .sheet(item: $revisions) { model in NavigationStack { RevisionsView(model: model) } }
+        .sheet(item: $bundle) { model in NavigationStack { ModelBundleView(model: model) } }
     }
 }
 
