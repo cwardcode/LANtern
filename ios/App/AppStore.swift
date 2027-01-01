@@ -37,6 +37,11 @@ final class AppStore: ObservableObject {
     @Published var library = Library() { didSet { persist(libraryFile, library) } }
     @Published var inventory = Inventory() { didSet { persist(inventoryFile, inventory) } }
     @Published var presets: [PrintPreset] = [] { didSet { persist(presetsFile, presets) } }
+    private var downloadFile: URL { Self.docs.appendingPathComponent("downloads.json") }
+    @Published var downloads: [ModelDownloadItem] = [] { didSet { persist(JSONFile<[ModelDownloadItem]>(downloadFile), downloads) } }
+    @Published var autoSaveDownloads = UserDefaults.standard.object(forKey: "autoSaveDownloads") == nil ? true : UserDefaults.standard.bool(forKey: "autoSaveDownloads") {
+        didSet { UserDefaults.standard.set(autoSaveDownloads, forKey: "autoSaveDownloads") }
+    }
     @Published var lastSlice: SliceJob?
     @Published var printers: [PrinterProfile] = [] { didSet { persistFleet() } }
     @Published var selectedPrinter: UUID?
@@ -136,6 +141,11 @@ final class AppStore: ObservableObject {
         models = read(JSONFile<[LocalModel]>(modelFile), [])
         maintenance = read(JSONFile<[Maintenance]>(maintenanceFile), [])
         costs = read(JSONFile<CostSettings>(costsFile), CostSettings())
+        downloads = read(JSONFile<[ModelDownloadItem]>(downloadFile), [])
+        for i in downloads.indices where downloads[i].state == .downloading {
+            downloads[i].state = .failed
+            downloads[i].error = "The app closed before this download finished."
+        }
         try? FileManager.default.createDirectory(at: localModelsDir, withIntermediateDirectories: true)
         for i in library.history.indices where !library.history[i].terminal && library.history[i].started != nil {
             library.history[i].recoveryNote = "App restarted; waiting for fresh printer status. The outcome is unknown until confirmed."
@@ -174,6 +184,18 @@ final class AppStore: ObservableObject {
             models = [LocalModel(name: "Desk organizer", file: "demo.3mf"), LocalModel(name: "Cable clips", file: "clips.stl")]
             queue = [QueueItem(printerID: p.id, title: "Cable clips", file: models[1].id.uuidString, plate: 1, note: "Textured plate")]
             if let first = models.first { var m = first; m.tags = ["workspace", "PLA"]; models[0] = m }
+            var interrupted = PrintRecord(title: "Cable clips", source: "import", sdPath: "demo.gcode.3mf", md5: "demo")
+            interrupted.printerID = p.id; interrupted.state = .unconfirmed; interrupted.started = Date().addingTimeInterval(-1200)
+            interrupted.progress = 42; interrupted.lastLayer = 84; interrupted.lastTotalLayers = 200
+            interrupted.recoveryNote = "Connection lost; waiting for fresh printer status. The outcome is unknown."
+            library.history = [interrupted]
+            var active = ModelDownloadItem(name: "organizer.stl", title: "Desk organizer", url: "https://www.printables.com", modelID: nil)
+            active.progress = 0.62; active.bytes = 620_000; active.expected = 1_000_000
+            var complete = ModelDownloadItem(name: "clips.3mf", title: "Cable clips", url: "https://www.printables.com", modelID: nil)
+            complete.state = .complete; complete.progress = 1; complete.savedModel = models[1].id
+            var failed = ModelDownloadItem(name: "case.zip", title: "Project case", url: "https://www.printables.com", modelID: nil)
+            failed.state = .failed; failed.error = "The connection was interrupted."
+            downloads = [active, complete, failed]
         }
         #endif
         Task { [weak self] in
@@ -321,17 +343,93 @@ final class AppStore: ObservableObject {
             saveQueue()
         }
 
-        func addModel(_ url: URL, name: String) throws {
+        @discardableResult
+        func addModel(_ url: URL, name: String) throws -> LocalModel {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             let id = UUID()
             let ext = url.pathExtension.isEmpty ? "3mf" : url.pathExtension
             let file = "\(id.uuidString).\(ext)"
             try FileManager.default.copyItem(at: url, to: localModelsDir.appendingPathComponent(file))
-            models.insert(LocalModel(name: name, file: file), at: 0); saveModels()
+            let model = LocalModel(name: name, file: file)
+            models.insert(model, at: 0); saveModels()
+            return model
         }
 
         func modelURL(_ model: LocalModel) -> URL { localModelsDir.appendingPathComponent(model.file) }
+
+    func beginDownload(_ name: String, url: URL, model: ModelSummary?, retry: UUID? = nil) -> UUID {
+        if let retry, let i = downloads.firstIndex(where: { $0.id == retry }) {
+            downloads[i].state = .downloading; downloads[i].error = nil; downloads[i].progress = nil
+            return retry
+        }
+        let item = ModelDownloadItem(name: name, title: model?.title ?? name, url: url.absoluteString, modelID: model?.marketplaceIdentity)
+        downloads.insert(item, at: 0)
+        if downloads.count > 100 { downloads.removeLast(downloads.count - 100) }
+        return item.id
+    }
+
+    func downloadURL(_ item: ModelDownloadItem) -> URL? {
+        guard let name = item.name.split(separator: "/").last, !name.isEmpty else { return nil }
+        return Self.docs.appendingPathComponent("downloads").appendingPathComponent(item.id.uuidString).appendingPathComponent(String(name))
+    }
+
+    func resumeURL(_ id: UUID) -> URL {
+        Self.docs.appendingPathComponent("downloads").appendingPathComponent(id.uuidString).appendingPathComponent("resume.data")
+    }
+
+    func updateDownload(_ id: UUID, progress: Double?, bytes: Int64, total: Int64) {
+        guard let i = downloads.firstIndex(where: { $0.id == id }) else { return }
+        downloads[i].progress = progress; downloads[i].bytes = bytes; downloads[i].expected = total
+    }
+
+    func finishDownload(_ id: UUID, temporary: URL) throws -> URL {
+        guard let i = downloads.firstIndex(where: { $0.id == id }), let destination = downloadURL(downloads[i]) else { throw CocoaError(.fileNoSuchFile) }
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if FileManager.default.fileExists(atPath: destination.path) { try FileManager.default.removeItem(at: destination) }
+        try FileManager.default.moveItem(at: temporary, to: destination)
+        downloads[i].state = .complete; downloads[i].progress = 1; downloads[i].error = nil; downloads[i].canResume = false
+        if autoSaveDownloads {
+            do { try saveDownloadToLibrary(id) }
+            catch { saveError = "Download saved, but it could not be added to the library: \(error.localizedDescription)" }
+        }
+        return destination
+    }
+
+    func failDownload(_ id: UUID, message: String, resume: Data? = nil, cancelled: Bool = false) {
+        guard let i = downloads.firstIndex(where: { $0.id == id }) else { return }
+        downloads[i].state = cancelled ? .cancelled : .failed
+        downloads[i].error = message
+        if let resume {
+            do {
+                let url = resumeURL(id)
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try resume.write(to: url, options: .atomic)
+                downloads[i].canResume = true
+            } catch { downloads[i].error = "\(message) Resume data could not be saved: \(error.localizedDescription)" }
+        }
+    }
+
+    func saveDownloadToLibrary(_ id: UUID) throws {
+        guard let i = downloads.firstIndex(where: { $0.id == id }), let url = downloadURL(downloads[i]) else { return }
+        if let saved = downloads[i].savedModel, models.contains(where: { $0.id == saved }) { return }
+        let model = try addModel(url, name: downloads[i].title)
+        do { try JSONFile<[LocalModel]>(modelFile).saveChecked(models) }
+        catch { models.removeAll { $0.id == model.id }; throw error }
+        downloads[i].savedModel = model.id
+    }
+
+    func removeDownload(_ id: UUID) throws {
+        guard let item = downloads.first(where: { $0.id == id }), item.state != .downloading else { return }
+        let dir = Self.docs.appendingPathComponent("downloads").appendingPathComponent(id.uuidString)
+        if FileManager.default.fileExists(atPath: dir.path) { try FileManager.default.removeItem(at: dir) }
+        downloads.removeAll { $0.id == id }
+    }
+
+    var recoveryRecord: PrintRecord? {
+        history.first { ($0.started != nil || $0.state == .unconfirmed && $0.requestSent) && (!$0.terminal || $0.state == .failed) &&
+            ($0.recoveryNote != nil || $0.state == .unconfirmed || $0.state == .paused || $0.state == .failed) }
+    }
 
         func removeModel(_ model: LocalModel) {
             try? FileManager.default.removeItem(at: modelURL(model))

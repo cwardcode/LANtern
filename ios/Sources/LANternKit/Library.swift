@@ -43,10 +43,12 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
     public var lastSent: Date?
     public var requestSent = false
     public var brokerAcknowledged = false
+    public var lastLayer = 0
+    public var lastTotalLayers = 0
 
     enum CodingKeys: String, CodingKey {
         case id, date, title, source, sdPath, md5, thumbnail, filaments, plate, state, started, ended, progress, reason
-        case sequenceID, spoolIDs, deductedGrams, usageOverride, preset, mapping, printerID, cost, notes, uploadConfirmed, photos, modelID, quality, captures, lastTelemetry, recoveryNote, lastSent, requestSent, brokerAcknowledged
+        case sequenceID, spoolIDs, deductedGrams, usageOverride, preset, mapping, printerID, cost, notes, uploadConfirmed, photos, modelID, quality, captures, lastTelemetry, recoveryNote, lastSent, requestSent, brokerAcknowledged, lastLayer, lastTotalLayers
     }
 
     public init(from decoder: Decoder) throws {
@@ -77,6 +79,8 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
         lastSent = try c.decodeIfPresent(Date.self, forKey: .lastSent)
         requestSent = try c.decodeIfPresent(Bool.self, forKey: .requestSent) ?? (state != nil && state != .unconfirmed)
         brokerAcknowledged = try c.decodeIfPresent(Bool.self, forKey: .brokerAcknowledged) ?? false
+        lastLayer = try c.decodeIfPresent(Int.self, forKey: .lastLayer) ?? 0
+        lastTotalLayers = try c.decodeIfPresent(Int.self, forKey: .lastTotalLayers) ?? 0
     }
 
     public init(date: Date = Date(), title: String, source: String, sdPath: String, md5: String,
@@ -110,6 +114,8 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
     public mutating func apply(_ status: PrinterStatus, now: Date = Date()) {
         guard !terminal else { return }
         if status.telemetry { lastTelemetry = now }
+        if status.layer > 0 { lastLayer = status.layer }
+        if status.totalLayers > 0 { lastTotalLayers = status.totalLayers }
         if status.command == "project_file", let sequenceID, status.sequenceID == sequenceID, let result = status.commandResult {
             if ["SUCCESS", "OK", "0"].contains(result.uppercased()) {
                 if state == .submitted { state = .accepted }
@@ -163,6 +169,7 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
         quality = nil; captures = []; photos = []; notes = ""; lastTelemetry = nil; recoveryNote = nil
         lastSent = nil; requestSent = false
         brokerAcknowledged = false
+        lastLayer = 0; lastTotalLayers = 0
     }
 }
 

@@ -13,6 +13,7 @@ struct SearchView: View {
     @State private var error: String?
     @State private var favoritesOnly = false
     @State private var site: BrowserSite?
+    @State private var downloads = false
 
     private let columns = [GridItem(.adaptive(minimum: 160), spacing: 12)]
 
@@ -64,8 +65,12 @@ struct SearchView: View {
                         ForEach(BrowserSite.all) { s in Button(s.name) { site = s } }
                     } label: { Label("Browse websites", systemImage: "globe") }
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { downloads = true } label: { Label("Downloads", systemImage: "arrow.down.circle") }.accessibilityLabel("Download manager")
+                }
             }
             .sheet(item: $site) { ModelBrowserView(start: $0.url) }
+            .sheet(isPresented: $downloads) { NavigationStack { DownloadManagerView() } }
             .searchable(text: $query, prompt: "Search all sites")
             .onSubmit(of: .search) { Task { await reload() } }
             .onChange(of: query) { _, q in if q.isEmpty { Task { await reload() } } }

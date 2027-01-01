@@ -14,3 +14,31 @@ public enum ModelDownload {
         return isSupported(filename)
     }
 }
+
+public struct ModelDownloadItem: Codable, Identifiable, Hashable, Sendable {
+    public enum State: String, Codable, Sendable { case downloading, complete, failed, cancelled }
+    public var id = UUID()
+    public var name: String
+    public var title: String
+    public var url: String
+    public var modelID: String?
+    public var state = State.downloading
+    public var progress: Double?
+    public var bytes: Int64 = 0
+    public var expected: Int64 = 0
+    public var date = Date()
+    public var error: String?
+    public var canResume = false
+    public var savedModel: UUID?
+    public init(name: String, title: String, url: String, modelID: String?) {
+        self.name = name; self.title = title; self.url = url; self.modelID = modelID
+    }
+    public var label: String {
+        switch state {
+        case .downloading: return "Downloading"
+        case .complete: return savedModel == nil ? "Downloaded" : "Saved to local library"
+        case .failed: return "Failed"
+        case .cancelled: return "Cancelled"
+        }
+    }
+}

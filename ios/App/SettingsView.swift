@@ -104,6 +104,10 @@ struct SettingsView: View {
                     Text("To capture while the phone is offline, set JOURNAL_CAPTURE=true on the proxy; LANtern imports those frames when it reconnects.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                Section("Model downloads") {
+                    Toggle("Save downloads to local library", isOn: $store.autoSaveDownloads)
+                    NavigationLink("Download manager") { DownloadManagerView() }
+                }
                 Section("Optional power control") {
                     TextField("Home Assistant webhook URL", text: $powerURL).keyboardType(.URL).textInputAutocapitalization(.never)
                     Text("Use your own webhook; LANtern never powers off automatically. The endpoint must implement your safety checks.")

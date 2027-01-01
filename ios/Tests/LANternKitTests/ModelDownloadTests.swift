@@ -13,4 +13,28 @@ final class ModelDownloadTests: XCTestCase {
         XCTAssertEqual(ProxyClient.zipChoices(#"{"detail":{"choose":["a.stl","b.3mf"]}}"#), ["a.stl", "b.3mf"])
         XCTAssertNil(ProxyClient.zipChoices(#"{"detail":"Unknown job"}"#))
     }
+
+    func testDownloadStateRoundTrip() throws {
+        var item = ModelDownloadItem(name: "cube.stl", title: "Cube", url: "https://example.com/cube", modelID: "site:1")
+        item.progress = 0.5; item.bytes = 50; item.expected = 100
+        let copy = try JSONDecoder().decode(ModelDownloadItem.self, from: JSONEncoder().encode(item))
+        XCTAssertEqual(copy, item)
+        XCTAssertEqual(copy.label, "Downloading")
+        item.state = .complete; item.savedModel = UUID()
+        XCTAssertEqual(item.label, "Saved to local library")
+    }
+
+    func testRecoveryGuidanceNeverClaimsUnknownOutcome() {
+        var record = PrintRecord(title: "Cube", source: "import", sdPath: "a", md5: "m")
+        record.started = Date(); record.progress = 42; record.lastLayer = 10; record.lastTotalLayers = 20
+        var status = PrinterStatus()
+        status.apply(report: ["print": ["gcode_state": "PAUSE", "subtask_name": "Cube"]])
+        let paused = PrintRecovery.guidance(record, status: status, connected: true, fresh: true)
+        XCTAssertTrue(paused.canReviewResume)
+        XCTAssertTrue(paused.confirmed.contains("42%"))
+        XCTAssertTrue(paused.steps.contains { $0.contains("physical state") })
+        let stale = PrintRecovery.guidance(record, status: status, connected: true, fresh: false)
+        XCTAssertFalse(stale.canReviewResume)
+        XCTAssertTrue(stale.unknown.contains("unknown"))
+    }
 }

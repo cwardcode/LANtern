@@ -10,6 +10,7 @@ struct DashboardView: View {
     @State private var retry: PrintRecord?
     @State private var usage: PrintRecord?
     @State private var setup = false
+    @State private var recovery: PrintRecord?
 
     enum TempTarget: String, Identifiable {
         case nozzle, bed
@@ -43,6 +44,13 @@ struct DashboardView: View {
                         }
                     }
                     jobCard
+                    if let record = store.recoveryRecord {
+                        Card(title: "Interrupted print", icon: "exclamationmark.triangle") {
+                            Text(record.title).font(.subheadline.weight(.semibold))
+                            Text("Review what was confirmed and what to check before retrying.").font(.footnote)
+                            Button("Review recovery") { recovery = record }.buttonStyle(.bordered).accessibilityHint("Opens guidance; does not send printer commands")
+                        }
+                    }
                     if let hint = store.status.recoveryHint, store.status.isPaused || store.status.gcodeState == "FAILED" {
                         Card(title: "What to check", icon: "exclamationmark.triangle") {
                             Text(hint).font(.subheadline)
@@ -76,7 +84,7 @@ struct DashboardView: View {
             .navigationTitle(store.activePrinter?.display ?? "Printer")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button { showTools = true } label: { Image(systemName: "wrench.and.screwdriver") }
+                    Button { showTools = true } label: { Image(systemName: "wrench.and.screwdriver") }.accessibilityLabel("Printer tools")
                 }
                 ToolbarItem(placement: .topBarTrailing) { StatusPill(text: stateLabel, color: stateColor) }
             }
@@ -85,7 +93,13 @@ struct DashboardView: View {
             .sheet(item: $retry) { ReprintSheet(record: $0) }
             .sheet(item: $usage) { UsageSheet(record: $0) }
             .sheet(isPresented: $setup) { SettingsView() }
-            .task { if !store.connected { store.connect() }; store.connectAll() }
+            .sheet(item: $recovery) { record in NavigationStack { RecoveryView(record: record) } }
+            .task {
+                if !store.connected { store.connect() }; store.connectAll()
+                #if DEBUG
+                if ProcessInfo.processInfo.environment["LANTERN_DOCS_RECOVERY"] == "1" { recovery = store.recoveryRecord }
+                #endif
+            }
             .confirmationDialog("Stop this print?", isPresented: $confirmStop, titleVisibility: .visible) {
                 Button("Stop print", role: .destructive) { store.send(PrinterCommand.stop()) }
             }
@@ -178,6 +192,8 @@ struct DashboardView: View {
             Label(title, systemImage: icon).frame(maxWidth: .infinity).padding(.vertical, 6)
         }
         .buttonStyle(.borderedProminent).tint(tint)
+        .accessibilityLabel(title)
+        .accessibilityHint(title == "Stop" ? "Opens a confirmation before stopping" : "Sends a printer command")
     }
 
     var temperatureCard: some View {

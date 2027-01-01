@@ -13,6 +13,8 @@ LANtern is designed for Bambu printers in **LAN-only mode with Developer Mode on
 | Second physical printer / fleet APNs | Not verified; token isolation and configuration are tested |
 | Slicing and 3D editing | Tested in software; physical output depends on model and filament |
 | Marketplace downloads | Provider-dependent; Cults3D has no download API; some sites require browser login |
+| Download manager and recovery guidance | Software-tested; marketplace resume support depends on WebKit and the site; recovery never sends printer commands |
+| Accessibility | Primary actions have labels and hints; Simulator smoke tests cover all tabs, not a full VoiceOver audit on hardware |
 
 ## Safety
 

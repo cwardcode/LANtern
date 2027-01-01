@@ -58,8 +58,10 @@ struct ProgressRing: View {
                 .rotationEffect(.degrees(-90))
                 .animation(.easeInOut(duration: 0.6), value: value)
             VStack(spacing: 0) {
-                Text("\(Int(value * 100))%").font(.system(size: 40, weight: .bold, design: .rounded))
+                Text("\(Int(value * 100))%").font(.largeTitle.weight(.bold))
                     .contentTransition(.numericText())
+                    .minimumScaleFactor(0.6)
+                    .accessibilityLabel("\(Int(value * 100)) percent")
             }
         }
     }

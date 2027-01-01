@@ -9,6 +9,7 @@ struct HistoryView: View {
     @State private var reprinting: PrintRecord?
     @State private var usageRecord: PrintRecord?
     @State private var note: PrintRecord?
+    @State private var recovery: PrintRecord?
 
     var body: some View {
         List {
@@ -46,6 +47,9 @@ struct HistoryView: View {
                         Button("Reuse settings") { reprinting = r }.tint(.accentGreen)
                     }
                     Button("Notes") { note = r }
+                    if r.recoveryNote != nil || r.state == .unconfirmed || r.state == .failed || r.state == .paused {
+                        Button("Recovery") { recovery = r }.tint(.orange)
+                    }
                 }
             }
             .onDelete { offsets in
@@ -62,6 +66,7 @@ struct HistoryView: View {
         .sheet(item: $reprinting) { ReprintSheet(record: $0) }
         .sheet(item: $usageRecord) { UsageSheet(record: $0) }
         .sheet(item: $note) { record in PrintNotesView(record: record) }
+        .sheet(item: $recovery) { record in NavigationStack { RecoveryView(record: record) } }
     }
 
     @ViewBuilder func thumb(_ r: PrintRecord) -> some View {

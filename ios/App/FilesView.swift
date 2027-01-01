@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 struct FilesView: View {
     @EnvironmentObject var store: AppStore
 
-    enum Section: String, CaseIterable { case history = "History", sd = "SD card", importFile = "Import", compare = "Compare", queue = "Queue", library = "Library" }
+    enum Section: String, CaseIterable { case history = "History", sd = "SD card", importFile = "Import", compare = "Compare", queue = "Queue", library = "Library", downloads = "Downloads" }
     @State private var section = Section(rawValue: ProcessInfo.processInfo.environment["LANTERN_DOCS_FILES"] ?? "History") ?? .history
 
     var body: some View {
@@ -29,10 +29,16 @@ struct FilesView: View {
                 case .compare: CompareView()
                 case .queue: QueueView()
                 case .library: LocalLibraryView()
+                case .downloads: DownloadManagerView()
                 }
             }
             .navigationTitle("Files")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) {
+                Menu { ForEach(Section.allCases, id: \.self) { item in Button(item.rawValue) { section = item } } }
+                label: { Label("Files sections", systemImage: "ellipsis.circle") }
+                .accessibilityLabel("Files sections")
+            } }
         }
     }
 }
