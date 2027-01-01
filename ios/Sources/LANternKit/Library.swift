@@ -2,7 +2,7 @@ import Foundation
 
 public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
     public enum State: String, Codable, Sendable { case submitted, accepted, preparing, running, paused, finished, failed, stopped, rejected, unconfirmed }
-    public enum Quality: String, Codable, CaseIterable, Sendable { case good = "Great print", adhesion = "First-layer adhesion", stringing = "Stringing", clog = "Clog / buildup", other = "Other issue" }
+    public enum Quality: String, Codable, CaseIterable, Sendable { case good = "Great print", adhesion = "First-layer adhesion", stringing = "Stringing", warping = "Warping", clog = "Clog / buildup", other = "Other issue" }
     public struct Capture: Codable, Hashable, Identifiable, Sendable {
         public var id = UUID()
         public var stage: String

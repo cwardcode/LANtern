@@ -98,4 +98,14 @@ final class ModelDownloadTests: XCTestCase {
         XCTAssertTrue(checks[0].blocking)
         XCTAssertFalse(checks[1].blocking)
     }
+
+    func testCostReportGroupsByModelAndMaterial() {
+        var r = PrintRecord(title: "Cube", source: "import", sdPath: "a", md5: "m",
+                            filaments: [FilamentUse(id: 0, type: "PLA", color: "FFFFFF", usedG: 100)])
+        r.state = .finished; r.started = Date().addingTimeInterval(-3600); r.ended = Date(); r.progress = 100; r.cost = 5
+        let models = CostReport.group([r], byMaterial: false, inventory: Inventory(), fallback: 20, electricity: CostSettings())
+        XCTAssertEqual(models.first?.name, "Cube"); XCTAssertEqual(models.first?.cost, 5); XCTAssertEqual(models.first?.grams, 100)
+        let materials = CostReport.group([r], byMaterial: true, inventory: Inventory(), fallback: 20, electricity: CostSettings())
+        XCTAssertEqual(materials.first?.name, "PLA")
+    }
 }

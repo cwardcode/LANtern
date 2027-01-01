@@ -121,6 +121,10 @@ final class AppStore: ObservableObject {
     var history: [PrintRecord] { library.history.filter { $0.printerID == selectedPrinter || $0.printerID == nil && selectedPrinter == printers.first?.id } }
     var activeQueue: [QueueItem] { queue.filter { $0.printerID == selectedPrinter } }
 
+    func qualityHistory(for title: String, model: String? = nil) -> [PrintRecord] {
+        history.filter { $0.quality != nil && (model != nil && $0.modelID == model || $0.title == title) }
+    }
+
     func estimateCost(_ job: SliceJob, mapping: [Int]) -> Double {
         let ids = mapping.map { scopedInventory.spool(inSlot: $0)?.id }
         return inventory.cost(grams: job.filamentInfo.map(\.usedG), spoolIDs: ids, fallback: costs.filamentPerKg) +

@@ -37,6 +37,7 @@ struct AttemptCompareView: View {
 
 struct AnalyticsView: View {
     @EnvironmentObject var store: AppStore
+    @State private var byMaterial = false
     var stats: Analytics { .summarize(store.history) }
     var body: some View {
         List {
@@ -52,6 +53,16 @@ struct AnalyticsView: View {
                 LabeledContent("Completed print time", value: String(format: "%.1f h", stats.hours))
                 LabeledContent("Slicer estimate (when recorded)", value: String(format: "%.1f h", stats.estimatedHours))
                 Text("Slicer-based usage is estimated. Unconfirmed outcomes are excluded from success rate.").font(.footnote)
+            }
+            Section("Cost report") {
+                Toggle("Group by material", isOn: $byMaterial)
+                ForEach(CostReport.group(store.history, byMaterial: byMaterial, inventory: store.inventory, fallback: store.costs.filamentPerKg, electricity: store.costs)) { row in
+                    VStack(alignment: .leading) {
+                        Text(row.name).font(.headline)
+                        Text("\(row.grams, specifier: "%.1f") g · \(row.hours, specifier: "%.1f") h · \(row.cost, format: .currency(code: Locale.current.currency?.identifier ?? "USD"))").font(.caption)
+                    }
+                }
+                Text("Costs are estimates unless actual usage was entered; duration uses recorded completion time when available.").font(.caption)
             }
         }.navigationTitle("Print analytics")
     }

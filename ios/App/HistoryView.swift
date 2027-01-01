@@ -115,6 +115,7 @@ struct ReprintSheet: View {
     @State private var plate: Int?
     @State private var saving = false
     @State private var offline = false
+    @State private var retryConfirmed = false
 
     var trays: [AMSTray] { store.status.ams.flatMap(\.trays).filter { $0.supportsLegacyMapping && !$0.type.isEmpty } }
 
@@ -124,6 +125,15 @@ struct ReprintSheet: View {
                 VStack(spacing: 16) {
                     if loading { ProgressView() }
                     if let error { Label(error, systemImage: "xmark.octagon.fill").foregroundStyle(.red) }
+                    if record.state == .failed || record.state == .stopped || record.state == .unconfirmed {
+                        Card(title: "Before retrying", icon: "arrow.clockwise") {
+                            Text("Previous outcome: \(record.stateLabel)")
+                            if let reason = record.reason { Text(reason).font(.caption) }
+                            Text(info != nil ? "File found on printer; checksum \(md5.prefix(8))." : offline ? "File not verified; using cached details." : "Checking the printer file…").font(.caption)
+                            if !record.md5.isEmpty && !md5.isEmpty && record.md5 != md5 { Text("Warning: file checksum changed since the earlier attempt.").foregroundStyle(.orange) }
+                            Toggle("I checked the printer and want to retry", isOn: $retryConfirmed)
+                        }
+                    }
                     if offline { Label("Proxy unavailable. Using cached file details; LANtern cannot verify that the file still exists on the SD card.", systemImage: "wifi.exclamationmark").font(.footnote).foregroundStyle(.orange) }
                     if let info {
                         if let plates = info.plates, plates.count > 1 {
@@ -162,7 +172,7 @@ struct ReprintSheet: View {
                                 Label("Reprint", systemImage: "play.fill").frame(maxWidth: .infinity).padding(.vertical, 6)
                             }
                             .buttonStyle(.borderedProminent).tint(.accentGreen)
-                            .disabled(!preflightOK)
+                            .disabled(!preflightOK || (record.state == .failed || record.state == .stopped || record.state == .unconfirmed) && !retryConfirmed)
                         }
                     }
                     if record.preset != nil {
@@ -277,6 +287,7 @@ struct ImportView: View {
     @State private var profileDocument: BackupFile?
     @State private var meshReport: MeshReport?
     @State private var meshBusy = false
+    @State private var provenance = false
     @State private var importingProfile = false
     @AppStorage(SliceOptionsEditor.plateKey) private var bedType = SliceOptionsEditor.defaultPlate
 
@@ -334,6 +345,7 @@ struct ImportView: View {
                         }
                     }
                     Button("Import filament profile") { importingProfile = true }.buttonStyle(.bordered)
+                    Button("Settings provenance") { provenance = true }.buttonStyle(.bordered)
                     if !advanced.isEmpty || layerHeight > 0 || infill > 0 || supportsOn {
                         Text("App overrides: \(advanced.keys.sorted().joined(separator: ", "))\(layerHeight > 0 ? " layer height" : "")\(infill > 0 ? " infill" : "")\(supportsOn ? " supports" : "")").font(.caption).foregroundStyle(.secondary)
                     }
@@ -358,6 +370,12 @@ struct ImportView: View {
                         Button("Use last successful settings") {
                             if let preset = success.preset { apply(preset) }
                         }.buttonStyle(.bordered)
+                    }
+                    if let file {
+                        let quality = store.qualityHistory(for: model?.title ?? file.deletingPathExtension().lastPathComponent, model: model?.marketplaceIdentity)
+                        if let last = quality.first, let rating = last.quality {
+                            Text("Previous outcome: \(rating.rawValue) · \(last.date.formatted(date: .abbreviated, time: .omitted))").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     Button("Export filament profile") { Task {
                         do {
@@ -463,6 +481,7 @@ struct ImportView: View {
         .screenBackground()
         .navigationTitle(downloaded ? "Print" : "Import")
         .sheet(isPresented: $saving) { PresetSheet(preset: preset) }
+        .sheet(isPresented: $provenance) { NavigationStack { ProvenanceView(preset: preset, custom: store.customFilaments.first { $0.name == filament }) } }
         .fileExporter(isPresented: $exportingProfile, document: profileDocument, contentType: .json, defaultFilename: "LANtern-filament-profile") { _ in }
         .fileImporter(isPresented: $importingProfile, allowedContentTypes: [.json]) { result in
             if case .success(let url) = result {

@@ -77,6 +77,10 @@ LANtern supports VoiceOver labels for primary actions, text-based states alongsi
 - **Printer-safe presets:** save a printer model and nozzle with a preset; applying it elsewhere shows a warning.
 - **AMS confidence:** spool details show whether grams came from manual entry, AMS percentage or local usage estimates.
 - **Timelapses:** Files → SD card → **Timelapses only** filters video files; file rows show size and modification information.
+- **Print quality:** rate adhesion, stringing, warping or a clean result in History → Notes. Previous ratings surface when reopening a model.
+- **Provenance:** Import → **Settings provenance** separates the selected profile from explicit app overrides.
+- **Retry safety:** failed, stopped and unconfirmed records show file verification and checksum changes, and require explicit retry confirmation.
+- **Cost report:** Files → Analytics → **Cost report** groups by model or material and labels estimates versus recorded duration.
 - **Dashboard idle state:** when no job name is reported, stale completion, ETA and layer details are hidden. A named completed job still shows 100%.
 - **Known-good comparison:** set a baseline from a finished print, including older prints without a model ID. Comparisons select it automatically for matching attempts.
 - **AMS confidence:** spool details distinguish manual weights, AMS-reported estimates and local usage estimates. They do not imply a scale measurement.

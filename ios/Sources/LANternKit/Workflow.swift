@@ -44,6 +44,33 @@ public struct Analytics: Sendable {
                          return sum + max(0, end.timeIntervalSince(start)) / 3600
                      }, estimatedHours: Double(completed.compactMap(\.estimatedSeconds).reduce(0, +)) / 3600)
     }
+
+}
+
+public struct CostReport: Identifiable, Sendable {
+        public var id: String { name }
+        public let name: String
+        public let grams: Double
+        public let cost: Double
+        public let hours: Double
+        public static func group(_ records: [PrintRecord], byMaterial: Bool, inventory: Inventory, fallback: Double, electricity: CostSettings) -> [Self] {
+            let grouped = Dictionary(grouping: records.filter { $0.started != nil }) { record in
+                byMaterial ? (record.filaments.first?.type ?? "Unknown") : record.title
+            }
+            return grouped.map { key, items in
+                let grams = items.reduce(0) { $0 + $1.usage.reduce(0, +) }
+                let hours = items.reduce(0) { total, r in
+                    guard let start = r.started, let end = r.ended else { return total }
+                    return total + max(0, end.timeIntervalSince(start)) / 3600
+                }
+                let cost = items.reduce(0) { total, r in
+                    if let saved = r.cost { return total + saved }
+                    return total + inventory.cost(grams: r.usage, spoolIDs: r.spoolIDs, fallback: fallback) +
+                        (r.started.flatMap { start in r.ended.map { electricity.estimate(grams: 0, seconds: Int($0.timeIntervalSince(start))) } } ?? 0)
+                }
+                return .init(name: key, grams: grams, cost: cost, hours: hours)
+            }.sorted { $0.cost > $1.cost }
+        }
 }
 
 public struct AlertSettings: Codable, Equatable, Sendable {
