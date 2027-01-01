@@ -631,7 +631,7 @@ struct ImportView: View {
                                      md5: up.md5, thumbnail: model?.thumbnail, filaments: job.filamentInfo, plate: job.plate)
             record.preset = preset
             record.modelID = model?.marketplaceIdentity ?? queued.map { "local:\($0.file)" }
-            record.estimatedSeconds = job.prediction
+            record.estimatedSeconds = job.prediction.flatMap { $0 > 0 ? $0 : nil }
             guard store.launch(record, mapping: mapping, options: options) else {
                 status = store.lastError ?? "Unable to send the print request"
                 return

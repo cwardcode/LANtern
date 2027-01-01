@@ -21,6 +21,15 @@ final class PrinterStatusTests: XCTestCase {
         s.apply(report: ["print": ["ams": ["ams": [["id": "0", "tray": [["id": "0", "state": 0]]]]]]])
         XCTAssertEqual(s.ams[0].trays[0].type, "")
     }
+
+    func testPartialTrayWithMaterialPreservesMissingFields() {
+        var s = PrinterStatus()
+        s.apply(report: ["print": ["ams": ["ams": [["id": "0", "tray": [["id": "0", "state": 11, "tray_type": "PLA", "tray_color": "FF0000FF", "remain": 75, "tag_uid": "ABC", "tray_weight": 250]]]]]]])
+        s.apply(report: ["print": ["ams": ["ams": [["id": "0", "tray": [["id": "0", "tray_type": "PLA"]]]]]]])
+        let tray = s.ams[0].trays[0]
+        XCTAssertEqual(tray.remain, 75); XCTAssertEqual(tray.tagUID, "ABC"); XCTAssertEqual(tray.spoolWeight, 250)
+        XCTAssertEqual(tray.colorHex, "FF0000")
+    }
     func testIncrementalMergeAndAMS() throws {
         var s = PrinterStatus()
         let full = """

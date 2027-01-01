@@ -15,6 +15,7 @@ struct SearchView: View {
     @State private var site: BrowserSite?
     @State private var downloads = false
     @State private var cached = false
+    @State private var generation = 0
 
     private let columns = [GridItem(.adaptive(minimum: 160), spacing: 12)]
 
@@ -115,6 +116,7 @@ struct SearchView: View {
     }
 
     func reload() async {
+        generation += 1
         page = 1
         canLoadMore = true
         results = []
@@ -129,13 +131,16 @@ struct SearchView: View {
 
     func fetch() async {
         guard let proxy = store.proxy else { return }
+        let current = generation
+        let requestedPage = page
         loading = true
         error = nil
         cached = false
-        defer { loading = false }
+        defer { if current == generation { loading = false } }
         let effective = query.isEmpty && sort == .relevant ? ProxyClient.Sort.popular : sort
         do {
-            let result = try await proxy.searchWithWarnings(query, page: page, sort: effective, nsfw: store.showNSFW)
+            let result = try await proxy.searchWithWarnings(query, page: requestedPage, sort: effective, nsfw: store.showNSFW)
+            guard current == generation else { return }
             let batch = result.models
             store.cacheSearch(query, effective.rawValue, store.showNSFW, batch)
             let known = Set(results.map(\.marketplaceIdentity))
@@ -144,8 +149,9 @@ struct SearchView: View {
             error = result.failedProviders.isEmpty ? nil :
                 "Unavailable right now: \(result.failedProviders.joined(separator: ", ")). The proxy log has the reason."
         } catch where error.isCancellation {
-            page = max(1, page - 1)
+            if current == generation { page = max(1, page - 1) }
         } catch {
+            guard current == generation else { return }
             if let cache = store.cachedSearch(query, effective.rawValue, store.showNSFW) {
                 results = cache.models; cached = true; canLoadMore = false
                 self.error = "Marketplace unavailable; showing cached results."

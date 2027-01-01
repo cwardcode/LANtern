@@ -19,6 +19,13 @@ struct DashboardView: View {
         var id: String { rawValue }
     }
 
+    var telemetryAge: String? {
+        let now = store.heartbeat
+        guard let id = store.selectedPrinter, let received = store.snapshots[id]?.received else { return nil }
+        let age = max(0, Int(now.timeIntervalSince(received)))
+        return age < 60 ? "Updated \(age)s ago" : "Last update \(age / 60)m ago"
+    }
+
     var s: PrinterStatus { store.status }
 
     var body: some View {
@@ -31,6 +38,9 @@ struct DashboardView: View {
                         }
                     }
                     if !store.connected { connectionBanner }
+                    if store.connected, let age = telemetryAge {
+                        Text(age).font(.caption).foregroundStyle(store.selectedPrinter.flatMap { store.snapshots[$0]?.fresh } == true ? Color.secondary : .orange)
+                    }
                     if store.printers.count > 1 {
                         Card(title: "Printers", icon: "printer.fill") {
                             ForEach(store.printers) { p in

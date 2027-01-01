@@ -6,6 +6,8 @@ import SwiftUI
 final class CameraStream: NSObject, ObservableObject {
     @Published private(set) var image: UIImage?
     @Published private(set) var error: String?
+    @Published private(set) var lastFrame: Date?
+    @Published private(set) var startedAt: Date?
 
     private var session: URLSession?
     private var parser = MJPEGParser()
@@ -15,6 +17,8 @@ final class CameraStream: NSObject, ObservableObject {
     func start(_ url: URL) {
         stop()
         error = nil
+        lastFrame = nil
+        startedAt = Date()
         parser = MJPEGParser()
         status = 200
         errorBody = Data()
@@ -33,9 +37,10 @@ final class CameraStream: NSObject, ObservableObject {
     private func received(_ data: Data, from s: URLSession) {
         guard s === session else { return }
         if status >= 400 {
-            errorBody.append(data)
+            if errorBody.count < 8192 { errorBody.append(data.prefix(8192 - errorBody.count)) }
         } else if let frame = parser.append(data).last, let decoded = UIImage(data: frame) {
             image = decoded
+            lastFrame = Date()
         }
     }
 
@@ -114,6 +119,13 @@ struct CameraCard: View {
             }
             .aspectRatio(16 / 9, contentMode: .fit)
             if live {
+                TimelineView(.periodic(from: .now, by: 2)) { context in
+                    if let date = stream.lastFrame, context.date.timeIntervalSince(date) > 10 {
+                        Label("Camera frame is stale; retry if it does not recover.", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                    } else if stream.lastFrame == nil, let start = stream.startedAt, context.date.timeIntervalSince(start) > 15 {
+                        Label("No camera frame yet. Check the proxy and printer live-view setting.", systemImage: "video.slash").font(.caption).foregroundStyle(.orange)
+                    }
+                }
                 HStack {
                     Button("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") { fullscreen = true }
                     Button("Snapshot", systemImage: "camera") {

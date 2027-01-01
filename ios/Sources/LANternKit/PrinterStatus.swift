@@ -27,6 +27,7 @@ public struct AMSTray: Equatable, Identifiable, Sendable {
     public var spoolWeight: Double?
     public var state: Int?
     public var reported: Bool = false
+    public var fields: Set<String> = []
     /// LANtern currently implements flat mapping and load commands for standard AMS units only.
     public var supportsLegacyMapping: Bool { (0...3).contains(amsId) && (0...3).contains(trayId) }
 }
@@ -48,6 +49,7 @@ public struct PrinterStatus: Equatable, Sendable {
     public var gcodeState = "IDLE"
     public var percent = 0
     public var percentReported = false
+    public var stateReported = true
     public var remainingMinutes = 0
     public var layer = 0
     public var totalLayers = 0
@@ -149,8 +151,12 @@ public struct PrinterStatus: Equatable, Sendable {
 
     /// Bambu reports are incremental: only changed keys are present, so merge field by field.
     public mutating func apply(report: [String: Any]) {
-        guard let p = report["print"] as? [String: Any] else { return }
+        guard let p = report["print"] as? [String: Any] else {
+            stateReported = false; percentReported = false; telemetry = false
+            return
+        }
         percentReported = Self.int(p["mc_percent"]) != nil
+        stateReported = p["gcode_state"] is String
         telemetry = Self.telemetryKeys.contains(where: { p[$0] != nil })
         if p["ams"] != nil { amsReceived = Date() }
         if ["nozzle_temper", "bed_temper", "chamber_temper"].contains(where: { p[$0] != nil }) { temperaturesReceived = Date() }
@@ -275,6 +281,7 @@ public struct PrinterStatus: Equatable, Sendable {
 
     static func double(_ v: Any?) -> Double? {
         if let d = v as? Double { return d }
+        if let i = v as? Int { return Double(i) }
         if let s = v as? String { return Double(s) }
         return nil
     }
@@ -307,17 +314,33 @@ public struct PrinterStatus: Equatable, Sendable {
             kValue: double(t["k"]) ?? double(t["k_value"]),
             tagUID: Self.identifier(t["tag_uid"]), trayUUID: Self.identifier(t["tray_uuid"]),
             name: (t["tray_name"] as? String ?? t["filament_name"] as? String ?? t["tray_sub_brands"] as? String ?? ""),
-            spoolWeight: double(t["tray_weight"]), state: int(t["state"]), reported: t["tray_type"] != nil || int(t["state"]) == 0
+            spoolWeight: double(t["tray_weight"]), state: int(t["state"]), reported: t["tray_type"] != nil || int(t["state"]) == 0,
+            fields: Set(t.keys)
         )
     }
 
     static func mergeTray(_ old: AMSTray, _ new: AMSTray) -> AMSTray {
-        if new.type.isEmpty && new.state == 0 {
+        if new.type.isEmpty && (new.state == 0 || new.state == nil && new.fields.contains("tray_type")) {
             var empty = old; empty.type = ""; empty.state = 0; empty.reported = true; empty.tagUID = ""; empty.trayUUID = ""; empty.remain = -1
             return empty
         }
         if !new.reported { return old }
-        return new
+        var merged = old
+        if new.fields.contains("tray_type"), !new.type.isEmpty || new.state == 0 { merged.type = new.type }
+        if new.fields.contains("tray_color") { merged.colorHex = new.colorHex }
+        if new.fields.contains("remain") { merged.remain = new.remain }
+        if new.fields.contains("tray_info_idx") { merged.infoIdx = new.infoIdx }
+        if new.fields.contains("nozzle_temp_min") { merged.tempMin = new.tempMin }
+        if new.fields.contains("nozzle_temp_max") { merged.tempMax = new.tempMax }
+        if new.fields.contains("k") || new.fields.contains("k_value") { merged.kValue = new.kValue }
+        if new.fields.contains("tag_uid") { merged.tagUID = new.tagUID }
+        if new.fields.contains("tray_uuid") { merged.trayUUID = new.trayUUID }
+        if ["tray_name","filament_name","tray_sub_brands"].contains(where: new.fields.contains) { merged.name = new.name }
+        if new.fields.contains("tray_weight") { merged.spoolWeight = new.spoolWeight }
+        if new.fields.contains("state") { merged.state = new.state }
+        merged.reported = true
+        merged.fields = old.fields.union(new.fields)
+        return merged
     }
 
     static func identifier(_ value: Any?) -> String {

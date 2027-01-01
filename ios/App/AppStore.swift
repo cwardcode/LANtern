@@ -22,6 +22,8 @@ final class AppStore: ObservableObject {
     @Published var hasPrinterStatus = false
     @Published var lastError: String?
     @Published var saveError: String?
+    @Published var heartbeat = Date()
+    private var lastConnectAttempt: Date?
 
     @Published var printerIP = UserDefaults.standard.string(forKey: "ip") ?? ""
     @Published var serial = UserDefaults.standard.string(forKey: "serial") ?? ""
@@ -223,7 +225,12 @@ final class AppStore: ObservableObject {
         Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(10))
+                self?.heartbeat = Date()
                 self?.expireSubmissions()
+                if let self, !self.connected, !self.printerIP.isEmpty, !self.accessCode.isEmpty,
+                   self.lastConnectAttempt.map({ Date().timeIntervalSince($0) >= 30 }) ?? true {
+                    self.connect()
+                }
                 if let self { await self.refreshProxyTelemetry() }
                 if let self, let id = self.selectedPrinter, self.sensors[id] != nil { await self.refreshSensor() }
                 if self?.journalCaptures == true, let id = self?.selectedPrinter,
@@ -630,6 +637,7 @@ final class AppStore: ObservableObject {
         if ProcessInfo.processInfo.environment["LANTERN_DOCS"] == "1" { return }
         #endif
         guard let id = selectedPrinter else { return }
+        lastConnectAttempt = Date()
         if let old = clients[id] { old.disconnect() }
         discovered[id] = nil
         connected = false

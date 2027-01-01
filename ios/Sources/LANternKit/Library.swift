@@ -130,6 +130,10 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
         if state == .rejected { return }
         if !status.jobName.isEmpty && status.jobName != title { return }
         if status.jobName.isEmpty && started == nil { return }
+        if !status.stateReported {
+            if started != nil && status.percentReported && status.percent >= progress { progress = min(100, max(0, status.percent)) }
+            return
+        }
         switch status.gcodeState {
         case "PREPARE", "RUNNING", "PAUSE":
             if started == nil { started = now }

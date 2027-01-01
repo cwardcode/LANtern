@@ -129,6 +129,27 @@ final class LibraryTests: XCTestCase {
         XCTAssertNotNil(record.ended)
     }
 
+    func testCommandAckDoesNotReusePreviousGcodeState() {
+        var record = PrintRecord(title: "Cube", source: "import", sdPath: "a", md5: "m")
+        record.state = .submitted; record.sequenceID = "123"
+        var status = PrinterStatus()
+        status.apply(report: ["print": ["gcode_state": "RUNNING", "subtask_name": "Cube"]])
+        status.apply(report: ["print": ["command": "project_file", "sequence_id": "123", "result": "SUCCESS"]])
+        record.apply(status)
+        XCTAssertEqual(record.state, .accepted)
+        XCTAssertNil(record.started)
+    }
+
+    func testPartialProgressStillUpdatesAConfirmedPrint() {
+        var record = PrintRecord(title: "Cube", source: "import", sdPath: "a", md5: "m")
+        record.state = .running; record.started = Date(); record.progress = 20
+        var status = PrinterStatus()
+        status.apply(report: ["print": ["gcode_state": "RUNNING", "subtask_name": "Cube"]])
+        status.apply(report: ["print": ["mc_percent": 35]])
+        record.apply(status)
+        XCTAssertEqual(record.progress, 35)
+    }
+
     func testRejectedTimeoutRetryAndInventoryCorrection() throws {
         var record = PrintRecord(title: "Cube", source: "import", sdPath: "a", md5: "m", filaments: [use(100)])
         record.state = .submitted; record.sequenceID = "123"

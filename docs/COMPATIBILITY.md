@@ -20,6 +20,7 @@ LANtern is designed for Bambu printers in **LAN-only mode with Developer Mode on
 | Watch companion / iPad | Watch sources are read-only and optional; iPad uses an adaptive sidebar on supported iOS versions |
 | Custom filament profiles / calibration history | Software-tested; custom profiles are sent per slice; calibration requests are not proof of completion |
 | HMS guidance / offline search | Guidance is generic and links to Bambu; offline search uses cached metadata and thumbnails, not live availability |
+| Telemetry and camera freshness | Stale printer status and camera frames are labeled; partial AMS and progress reports preserve known values |
 
 ## Safety
 
