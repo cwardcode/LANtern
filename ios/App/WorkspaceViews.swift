@@ -78,6 +78,7 @@ struct ModelBundleView: View {
     var body: some View {
         Form {
             TextField("Project notes", text: Binding(get: { bundle?.notes ?? "" }, set: { bundle?.notes = $0 }), axis: .vertical)
+            TextField("Known-good recipe / instructions", text: Binding(get: { bundle?.recipe ?? "" }, set: { bundle?.recipe = $0 }), axis: .vertical)
             Picker("Preset", selection: Binding(get: { bundle?.preset }, set: { bundle?.preset = $0 })) {
                 Text("None").tag(Optional<UUID>.none)
                 ForEach(store.presets) { Text($0.name).tag(Optional($0.id)) }
@@ -95,6 +96,7 @@ struct ModelBundleView: View {
         }.navigationTitle(model.name)
         .onAppear { bundle = store.bundle(model) }
         .onChange(of: bundle?.notes) { if let bundle { store.saveBundle(bundle) } }
+        .onChange(of: bundle?.recipe) { if let bundle { store.saveBundle(bundle) } }
         .onChange(of: bundle?.preset) { if let bundle { store.saveBundle(bundle) } }
         .onChange(of: bundle?.links) { if let bundle { store.saveBundle(bundle) } }
     }

@@ -4,6 +4,7 @@ import SwiftUI
 struct HistoryFilterView: View {
     @EnvironmentObject var store: AppStore
     @Binding var filter: HistoryFilter
+    @State private var name = ""
     var body: some View {
         Form {
             Picker("Outcome", selection: $filter.outcome) {
@@ -26,6 +27,15 @@ struct HistoryFilterView: View {
                 ForEach(store.printers) { Text($0.display).tag(Optional($0.id)) }
             }
             Button("Clear filters") { filter = HistoryFilter() }
+            Section("Saved filters") {
+                ForEach(store.savedFilters, id: \.savedName) { saved in Button(saved.savedName) { filter = saved } }
+                    .onDelete { store.savedFilters.remove(atOffsets: $0) }
+                TextField("Name this filter", text: $name)
+                Button("Save filter") {
+                    var copy = filter; copy.savedName = name
+                    store.savedFilters.removeAll { $0.savedName == name }; store.savedFilters.append(copy); name = ""
+                }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
         }.navigationTitle("Filter history")
     }
 }

@@ -108,4 +108,14 @@ final class ModelDownloadTests: XCTestCase {
         let materials = CostReport.group([r], byMaterial: true, inventory: Inventory(), fallback: 20, electricity: CostSettings())
         XCTAssertEqual(materials.first?.name, "PLA")
     }
+
+    func testSavedHistoryFilterAndRecipeRoundTrip() throws {
+        var filter = HistoryFilter(); filter.savedName = "Successful PLA"; filter.outcome = "finished"; filter.material = "PLA"
+        XCTAssertEqual(try JSONDecoder().decode(HistoryFilter.self, from: JSONEncoder().encode(filter)), filter)
+        var bundle = ModelBundle(model: UUID()); bundle.recipe = "Check plate and nozzle"
+        XCTAssertEqual(try JSONDecoder().decode(ModelBundle.self, from: JSONEncoder().encode(bundle)).recipe, bundle.recipe)
+        let legacy = Data(#"{"model":"00000000-0000-0000-0000-000000000001","notes":"old"}"#.utf8)
+        let old = try JSONDecoder().decode(ModelBundle.self, from: legacy)
+        XCTAssertEqual(old.notes, "old"); XCTAssertEqual(old.recipe, "")
+    }
 }

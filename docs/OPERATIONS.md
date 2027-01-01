@@ -30,7 +30,9 @@ docker compose logs --tail 100 lantern-proxy
 
 ## Backend admin UI
 
-Open `http://YOUR_SERVER:8787/admin` from a trusted LAN and sign in using `LANTERN_ADMIN_TOKEN`. It shows service health, disk/cache usage, configured monitors, marketplace failures, notification configuration and slicing jobs. It is read-only: no printer controls, Docker socket, credential display or automatic test notifications. The admin token is separate from the phone API token. Keep port 8787 private; use HTTPS if the connection crosses an untrusted network.
+Open `http://YOUR_SERVER:8787/admin` from a trusted LAN and sign in using `LANTERN_ADMIN_TOKEN`. It shows service health, disk/cache usage, configured monitors, marketplace failures, notification configuration and slicing jobs. It has no printer controls, Docker socket, credential display or automatic test notifications. The admin token is separate from the phone API token. Keep port 8787 private; use HTTPS if the connection crosses an untrusted network.
+
+Maintenance actions explicitly clear failed jobs or completed slice cache. Interrupted jobs are preserved. Configuration editing is limited to service settings and writes to the separate `admin.env` file in the Docker data volume; restart the proxy to apply. Secrets are masked and blank fields preserve existing values. The recent 100 service events are persisted in that volume; marketplace failures and the last ntfy/Home Assistant delivery result are shown separately. Backup guidance describes the Docker volume without exporting sensitive files.
 
 ## Notifications
 

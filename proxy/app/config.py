@@ -59,3 +59,21 @@ DEFAULT_PROCESS = os.getenv("DEFAULT_PROCESS", "0.20mm Standard @BBL X1C")
 DEFAULT_FILAMENT = os.getenv("DEFAULT_FILAMENT", "Bambu PLA Basic @BBL X1C")
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+def apply_overrides() -> None:
+    from .operations import read
+    for key, value in read().items():
+        if key in {"SLICER_CONCURRENCY","MAX_JOB_COUNT","MAX_CACHE_MB","MAX_JOURNAL_MB","MAX_ZIP_MB"}:
+            try:
+                if key == "SLICER_CONCURRENCY": globals()[key] = int(value)
+                elif key == "MAX_JOB_COUNT": globals()[key] = int(value)
+                else: globals()[key.replace("_MB","_BYTES")] = int(value) * 1024 * 1024
+            except ValueError: continue
+        elif key in {"NTFY_SNAPSHOT","JOURNAL_CAPTURE"}: globals()[key] = value.lower() in {"true","1","yes"}
+        elif key in {"THINGIVERSE_TOKEN","MYMINIFACTORY_KEY","CULTS3D_KEY","CULTS3D_USER","NTFY_URL","HA_WEBHOOK_URL","HA_MQTT_HOST","HA_MQTT_USER","HA_MQTT_PASSWORD"}:
+            globals()[{"MYMINIFACTORY_KEY":"MMF_KEY","CULTS3D_KEY":"CULTS_KEY","CULTS3D_USER":"CULTS_USER"}.get(key,key)] = value
+        elif key == "HA_MQTT_PORT":
+            try: globals()[key] = int(value)
+            except ValueError: continue
+
+apply_overrides()

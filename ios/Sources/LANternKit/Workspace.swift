@@ -39,7 +39,17 @@ public struct ModelBundle: Codable, Identifiable, Sendable {
     public var baseline: UUID?
     public var marketplace: String?
     public var title: String?
+    public var recipe: String = ""
     public init(model: UUID) { self.model = model }
+    enum CodingKeys: String, CodingKey { case id, model, notes, preset, links, baseline, marketplace, title, recipe }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID(); model = try c.decode(UUID.self, forKey: .model)
+        notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""; preset = try c.decodeIfPresent(UUID.self, forKey: .preset)
+        links = try c.decodeIfPresent([String].self, forKey: .links) ?? []; baseline = try c.decodeIfPresent(UUID.self, forKey: .baseline)
+        marketplace = try c.decodeIfPresent(String.self, forKey: .marketplace); title = try c.decodeIfPresent(String.self, forKey: .title)
+        recipe = try c.decodeIfPresent(String.self, forKey: .recipe) ?? ""
+    }
 }
 
 public struct KnowledgeEntry: Codable, Identifiable, Sendable {

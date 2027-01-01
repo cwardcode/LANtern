@@ -23,6 +23,7 @@ final class AppStore: ObservableObject {
     @Published var lastError: String?
     @Published var saveError: String?
     @Published var heartbeat = Date()
+    @Published var savedFilters: [HistoryFilter] = [] { didSet { persist(JSONFile<[HistoryFilter]>(Self.docs.appendingPathComponent("saved-filters.json")), savedFilters) } }
     @Published var timeline: [PrinterEvent] = [] { didSet { persist(JSONFile<[PrinterEvent]>(Self.docs.appendingPathComponent("timeline.json")), timeline) } }
     @Published var amsReadings: [AMSReading] = [] { didSet { persist(JSONFile<[AMSReading]>(Self.docs.appendingPathComponent("ams-readings.json")), amsReadings) } }
     @Published var dashboard: [UUID: [DashboardCard]] = [:] { didSet { persist(JSONFile<[UUID: [DashboardCard]]>(Self.docs.appendingPathComponent("dashboard.json")), dashboard) } }
@@ -170,6 +171,11 @@ final class AppStore: ObservableObject {
         return bundle?.baseline.flatMap { id in library.history.first { $0.id == id } }
     }
 
+    func bundle(for record: PrintRecord) -> ModelBundle? {
+        record.modelID.flatMap { model in bundles.first { $0.marketplace == model || "local:\($0.model.uuidString)" == model } } ??
+            bundles.first { $0.title == record.title }
+    }
+
     func recordAMS(_ printer: UUID, _ report: [String: Any]) {
         guard let root = (report["print"] as? [String: Any])?["ams"] as? [String: Any],
               let units = root["ams"] as? [[String: Any]] else { return }
@@ -227,6 +233,7 @@ final class AppStore: ObservableObject {
         calibrations = read(JSONFile<[CalibrationEntry]>(Self.docs.appendingPathComponent("calibrations.json")), [])
         hmsHistory = read(JSONFile<[HMSRecord]>(Self.docs.appendingPathComponent("hms-history.json")), [])
         searchCache = read(JSONFile<[SearchCache]>(Self.docs.appendingPathComponent("search-cache.json")), [])
+        savedFilters = read(JSONFile<[HistoryFilter]>(Self.docs.appendingPathComponent("saved-filters.json")), [])
         timeline = read(JSONFile<[PrinterEvent]>(Self.docs.appendingPathComponent("timeline.json")), [])
         amsReadings = read(JSONFile<[AMSReading]>(Self.docs.appendingPathComponent("ams-readings.json")), [])
         dashboard = read(JSONFile<[UUID: [DashboardCard]]>(Self.docs.appendingPathComponent("dashboard.json")), [:])

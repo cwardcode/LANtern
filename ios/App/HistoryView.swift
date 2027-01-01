@@ -14,6 +14,7 @@ struct HistoryView: View {
     @State private var investigation: PrintRecord?
     @State private var filter = HistoryFilter()
     @State private var filters = false
+    @State private var group = false
 
     var filtered: [PrintRecord] {
         let source = filter.printer == nil ? store.history : store.library.history
@@ -22,6 +23,13 @@ struct HistoryView: View {
 
     var body: some View {
         List {
+            if group {
+                Section("Model groups") {
+                    ForEach(Array(Set(store.history.map(\.title))).sorted(), id: \.self) { title in
+                        Button(title) { filter.query = title }
+                    }
+                }
+            }
             ForEach(filtered) { r in
                 Button { reprinting = r } label: {
                     HStack(spacing: 12) {
@@ -85,6 +93,7 @@ struct HistoryView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) { Button("Compare attempts") { compare = true }.disabled(store.history.count < 2) }
             ToolbarItem(placement: .topBarTrailing) { Button("Filters") { filters = true } }
+            ToolbarItem(placement: .topBarTrailing) { Button("Groups") { group.toggle() } }
         }
         .sheet(isPresented: $filters) { NavigationStack { HistoryFilterView(filter: $filter) } }
         .sheet(isPresented: $compare) { NavigationStack { AttemptCompareView() } }

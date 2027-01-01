@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 import jwt
 
-from . import config
+from . import config, operations
 
 log = logging.getLogger("lantern.apns")
 
@@ -119,11 +119,16 @@ class APNs:
                     r = client.post(f"https://{host}/3/device/{token}", headers=headers, json=body)
                 except httpx.HTTPError as e:
                     log.warning("APNs delivery failed: %s", type(e).__name__)
+                    operations.event("apns", "Delivery failed", False)
                     continue
                 if r.status_code == 410 or "BadDeviceToken" in r.text:
                     forget(kind, token, self.serial)
+                    operations.event("apns", "Device token invalidated", False)
                 elif r.status_code != 200:
                     log.warning("APNs rejected a push: HTTP %s %s", r.status_code, r.text[:200])
+                    operations.event("apns", f"Rejected: HTTP {r.status_code}", False)
+                else:
+                    operations.event("apns", "Delivery sent")
 
 
 class LiveActivityPusher:

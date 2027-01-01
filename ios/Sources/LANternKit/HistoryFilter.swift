@@ -1,12 +1,13 @@
 import Foundation
 
-public struct HistoryFilter: Equatable, Sendable {
+public struct HistoryFilter: Codable, Equatable, Sendable {
     public var query = ""
     public var outcome = ""
     public var material = ""
     public var spool: UUID?
     public var printer: UUID?
     public var days = 0
+    public var savedName = ""
     public init() {}
     public func matches(_ record: PrintRecord, now: Date = Date()) -> Bool {
         if !query.isEmpty && !(record.title + " " + record.notes + " " + record.source).localizedCaseInsensitiveContains(query) { return false }

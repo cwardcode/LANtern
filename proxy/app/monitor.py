@@ -10,6 +10,7 @@ import httpx
 import paho.mqtt.client as mqtt
 
 from . import apns, config, journal, printer_ftp
+from . import operations
 
 log = logging.getLogger("lantern.monitor")
 MONITORS = {}
@@ -76,19 +77,26 @@ class Notifier:
                     httpx.put(config.NTFY_URL, content=image, timeout=20,
                               params={"title": title, "message": body, "filename": "printer.jpg"}).raise_for_status()
                 else:
-                    httpx.post(config.NTFY_URL, content=body.encode(), headers={"Title": title}, timeout=10)
+                    httpx.post(config.NTFY_URL, content=body.encode(), headers={"Title": title}, timeout=10).raise_for_status()
             except httpx.HTTPError:
-                log.warning("ntfy delivery failed")
                 if image:  # e.g. the server has attachments turned off
                     try:
-                        httpx.post(config.NTFY_URL, content=body.encode(), headers={"Title": title}, timeout=10)
+                        httpx.post(config.NTFY_URL, content=body.encode(), headers={"Title": title}, timeout=10).raise_for_status()
                     except httpx.HTTPError:
-                        pass
+                        operations.event("ntfy", "Delivery failed", False)
+                        log.warning("ntfy delivery failed")
+                    else: operations.event("ntfy", "Delivery sent")
+                else:
+                    operations.event("ntfy", "Delivery failed", False)
+                    log.warning("ntfy delivery failed")
+            else: operations.event("ntfy", "Delivery sent")
         if config.HA_WEBHOOK_URL:
             try:
-                httpx.post(config.HA_WEBHOOK_URL, json={"title": title, "message": body}, timeout=10)
+                httpx.post(config.HA_WEBHOOK_URL, json={"title": title, "message": body}, timeout=10).raise_for_status()
             except httpx.HTTPError:
+                operations.event("home_assistant", "Webhook failed", False)
                 log.warning("Home Assistant webhook failed")
+            else: operations.event("home_assistant", "Webhook sent")
 
 
 SENSORS = {
@@ -173,6 +181,7 @@ class Monitor:
 
     def _on_connect(self, client, userdata, flags, rc, props=None):
         self.connected = getattr(rc, "value", rc) == 0
+        operations.event("monitor:"+self.serial, "Connected" if self.connected else "Connection refused", self.connected)
         self.error = "" if self.connected else "MQTT connection refused"
         if not self.connected: return
         client.subscribe(f"device/{self.serial}/report")
@@ -181,6 +190,7 @@ class Monitor:
 
     def _on_disconnect(self, client, userdata, flags, rc, props=None):
         self.connected = False
+        operations.event("monitor:"+self.serial, "Disconnected", False)
         self.error = "MQTT disconnected"
 
     def _on_message(self, client, userdata, msg):

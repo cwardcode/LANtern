@@ -40,9 +40,11 @@ def test_ha_discovery_has_sensor_per_metric():
 
 def test_notifier_posts_to_ntfy_and_webhook(monkeypatch):
     calls = []
+    class Reply:
+        def raise_for_status(self): pass
     monkeypatch.setattr(config, "NTFY_URL", "http://ntfy/x")
     monkeypatch.setattr(config, "HA_WEBHOOK_URL", "http://ha/hook")
-    monkeypatch.setattr(monitor.httpx, "post", lambda url, **kw: calls.append((url, kw)))
+    monkeypatch.setattr(monitor.httpx, "post", lambda url, **kw: calls.append((url, kw)) or Reply())
     monitor.Notifier().send("T", "B")
     assert [c[0] for c in calls] == ["http://ntfy/x", "http://ha/hook"]
     assert calls[0][1]["headers"]["Title"] == "T"

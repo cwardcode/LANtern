@@ -32,6 +32,8 @@ _AUTH_FAILURES = {}
 
 @contextlib.asynccontextmanager
 async def lifespan(_app):
+    from . import operations
+    operations.event("service", "Proxy started")
     for p in config.printer_configs():
         monitor.Monitor(p["ip"], p["serial"], p["code"], name=p.get("name", p["serial"])).start()
     yield

@@ -198,6 +198,54 @@ def test_admin_requires_separate_token_and_never_exposes_secrets(monkeypatch):
     assert client.get("/admin/api").status_code == 401
 
 
+def test_admin_settings_mask_secrets_and_cleanup_preserves_active(tmp_path, monkeypatch):
+    from app import operations
+    monkeypatch.setenv("LANTERN_ADMIN_TOKEN","admin")
+    monkeypatch.setenv("LANTERN_ENV_FILE",str(tmp_path/"admin.env"))
+    monkeypatch.setattr(config,"DATA_DIR",tmp_path)
+    monkeypatch.setattr(operations,"_events",[])
+    monkeypatch.setattr(jobs,"JOBS",{})
+    client=TestClient(app); client.post("/admin/login",json={"token":"admin"})
+    assert client.post("/admin/settings",json={"SLICER_CONCURRENCY":"3","THINGIVERSE_TOKEN":"secret"}).status_code==200
+    settings=client.get("/admin/settings").json()
+    assert settings["values"]["THINGIVERSE_TOKEN"]["configured"] and settings["values"]["THINGIVERSE_TOKEN"]["value"]==""
+    assert client.post("/admin/settings",json={"SLICER_CONCURRENCY":"99"}).status_code==422
+    assert client.post("/admin/cleanup",json={"scope":"bad"}).status_code==422
+    failed=jobs.Job("123456abcdef",state="failed"); jobs.persist(failed); jobs.JOBS[failed.id]=failed
+    interrupted=jobs.Job("234567abcdef",state="slicing"); jobs.persist(interrupted)
+    active=jobs.Job("345678abcdef",state="slicing"); jobs.persist(active); jobs.JOBS[active.id]=active
+    assert client.post("/admin/cleanup",json={"scope":"failed"}).json()["removed"]==1
+    assert not failed.dir.exists() and interrupted.dir.exists() and active.dir.exists() and active.id in jobs.JOBS
+    assert (tmp_path/"admin.env").stat().st_mode & 0o777 == 0o600
+    operations.event("ntfy","Delivery failed",False)
+    assert client.get("/admin/api").json()["delivery"]["ntfy"]["success"] is False
+    assert operations.events()[0]["kind"]=="ntfy"
+    assert (tmp_path/"admin-events.json").exists()
+    monkeypatch.setattr(operations,"_events",[])
+    assert operations.events()[0]["kind"]=="ntfy"
+    assert client.post("/admin/settings",json={"THINGIVERSE_TOKEN":""}).status_code==200
+    assert operations.read()["THINGIVERSE_TOKEN"]=="secret"
+    assert client.post("/admin/settings",json={"SLICER_CONCURRENCY":"4"},headers={"Origin":"https://wrong.example"}).status_code==403
+    assert client.post("/admin/cleanup",json={"scope":"failed"}).json()["removed"]==0
+
+
+def test_admin_configuration_preserves_unrelated_entries(tmp_path, monkeypatch):
+    from app import operations
+    env = tmp_path / "admin.env"
+    env.write_text("# retain\nUNRELATED=keep\nCULTS3D_USER='old user'\n")
+    monkeypatch.setenv("LANTERN_ENV_FILE",str(env))
+    monkeypatch.setattr(config,"DATA_DIR",tmp_path)
+    monkeypatch.setattr(operations,"_events",[])
+    monkeypatch.setattr(config,"CULTS_USER",config.CULTS_USER)
+    monkeypatch.setattr(config,"NTFY_URL",config.NTFY_URL)
+    operations.save({"CULTS3D_USER":"new user","NTFY_URL":"https://example.test/#private"})
+    assert "# retain\nUNRELATED=keep\n" in env.read_text()
+    assert operations.read()["CULTS3D_USER"]=="new user"
+    assert operations.read()["NTFY_URL"]=="https://example.test/#private"
+    config.apply_overrides()
+    assert config.CULTS_USER=="new user"
+
+
 def test_color_cache_changes_and_cli_flags(tmp_path, monkeypatch):
     src = tmp_path / "a.stl"; src.write_bytes(stl())
     key = jobs.cache_key(src, "M", "P", ["A", "A"], {}, colors=["#FFFFFF", "#FF0000"])

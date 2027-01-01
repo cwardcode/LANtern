@@ -1,5 +1,6 @@
-"""Read-only LANtern service administration; never exposes printer control."""
+"""LANtern service administration; never exposes printer control."""
 import hmac
+import json
 import os
 import secrets
 import shutil
@@ -10,7 +11,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from . import apns, config, jobs, monitor, profiles
+from . import apns, config, jobs, monitor, operations, profiles
 from .providers import all_providers
 
 router = APIRouter(prefix="/admin")
@@ -22,11 +23,13 @@ _provider_lock = threading.Lock()
 
 
 def provider_status(name: str, error: str | None = None) -> None:
+    if error: error = operations.mask(error)
     with _provider_lock:
         item = _providers.setdefault(name, {"last_success": None, "last_failure": None, "error": ""})
         item["last_failure" if error else "last_success"] = time.time()
         if error: item["error"] = error
         else: item["error"] = ""
+    operations.event("provider:"+name, error or "Search succeeded", not bool(error))
 
 
 def _secret() -> str:
@@ -60,6 +63,68 @@ def _job_list() -> list[dict]:
             if folder.is_dir() and (job := jobs.restore(folder.name)): found[job.id] = job
     for key, job in jobs.JOBS.items(): found[key] = job
     return [{"id": j.id, "title": j.title, "state": j.state, "error": j.error, "plate": j.plate} for j in sorted(found.values(), key=lambda j: j.id, reverse=True)[:50]]
+
+
+def _require(request: Request) -> None:
+    if not _authorized(request): raise HTTPException(401, "Admin login required.")
+    if request.method == "POST" and (origin := request.headers.get("origin")):
+        from urllib.parse import urlsplit
+        if urlsplit(origin).netloc != request.url.netloc: raise HTTPException(403, "Cross-origin admin request denied.")
+
+
+@router.get("/settings")
+def settings(request: Request):
+    _require(request)
+    return {"editable": operations.env_file() is not None, "values": operations.visible()}
+
+
+@router.post("/settings")
+async def save_settings(request: Request):
+    _require(request)
+    try: operations.save(await request.json())
+    except ValueError as e: raise HTTPException(422, str(e)) from e
+    return {"ok": True, "restart": True}
+
+
+@router.get("/events")
+def events(request: Request):
+    _require(request)
+    return operations.events()
+
+
+@router.post("/cleanup")
+async def cleanup(request: Request):
+    _require(request)
+    data = await request.json()
+    scope = data.get("scope") if isinstance(data, dict) else None
+    if scope not in {"failed","cache"}: raise HTTPException(422, "Choose failed jobs or cache.")
+    if scope == "cache":
+        folder = config.DATA_DIR / "cache"; count = 0
+        if folder.exists():
+            for p in folder.iterdir():
+                if p.is_file() and p.suffix == ".3mf": p.unlink(); count += 1
+    else:
+        count = 0
+        for job in list(jobs.JOBS.values()):
+            if job.state == "failed":
+                manifest = job.dir / "manifest.json"
+                if manifest.is_file():
+                    try: persisted = json.loads(manifest.read_text()).get("state")
+                    except (OSError, ValueError): continue
+                    if persisted != "failed": continue
+                jobs.JOBS.pop(job.id, None)
+        root = config.DATA_DIR / "jobs"
+        if root.exists():
+            for folder in root.iterdir():
+                if not folder.is_dir(): continue
+                job = jobs.restore(folder.name)
+                manifest = folder / "manifest.json"
+                if not job or job.state != "failed" or not manifest.is_file(): continue
+                try: persisted = json.loads(manifest.read_text()).get("state")
+                except (OSError, ValueError): continue
+                if persisted == "failed": shutil.rmtree(folder); count += 1
+    operations.event("cleanup", f"{scope}: {count} removed")
+    return {"removed": count}
 
 
 @router.get("", response_class=HTMLResponse)
@@ -119,9 +184,11 @@ def status(request: Request):
                          for p in config.printer_configs()],
             "notifications": {"ntfy": bool(config.NTFY_URL), "home_assistant": bool(config.HA_WEBHOOK_URL or config.HA_MQTT_HOST),
                               "apns": apns.enabled(), "sandbox": config.APNS_SANDBOX, "journal_capture": config.JOURNAL_CAPTURE},
+            "delivery": {kind: next((event for event in operations.events() if event["kind"] == kind), None)
+                         for kind in ("ntfy", "home_assistant", "apns")},
             "limits": {"concurrency": config.SLICER_CONCURRENCY, "jobs": config.MAX_JOB_COUNT, "cache_mb": config.MAX_CACHE_BYTES // (1024*1024),
                        "journal_mb": config.MAX_JOURNAL_BYTES // (1024*1024), "zip_mb": config.MAX_ZIP_BYTES // (1024*1024)},
-            "jobs": _job_list()}
+            "jobs": _job_list(), "events": operations.events(), "backup": {"volume": "lantern-data", "safe": ["jobs","cache","journal"], "secrets": ["apns.p8","printer_pins.json"]}}
 
 
 _HTML_LOGIN = """<!doctype html><html><head><meta name="viewport" content="width=device-width"><title>LANtern admin</title>
@@ -131,17 +198,24 @@ _HTML_LOGIN = """<!doctype html><html><head><meta name="viewport" content="width
 
 _HTML = """<!doctype html><html><head><meta name="viewport" content="width=device-width"><title>LANtern admin</title>
 <style>body{font:16px system-ui;max-width:1000px;margin:2rem auto;padding:0 20px;color:#17202a}header{display:flex;justify-content:space-between;gap:12px}section{border:1px solid #ddd;border-radius:12px;padding:16px;margin:16px 0}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid #eee;overflow-wrap:anywhere}button{padding:8px}small{color:#555}</style></head><body>
-<header><h1>LANtern service admin</h1><button id="logout">Sign out</button></header><p>Read-only service management. Printer controls are not part of this UI.</p><div id="content">Loading…</div>
+<header><h1>LANtern service admin</h1><button id="logout">Sign out</button></header><p>Service management only. Printer controls are not part of this UI.</p><div id="content">Loading…</div>
 <script>
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const table=(headers,rows)=>'<table><thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(c=>'<td>'+esc(c)+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
-const yes=v=>v?'Yes':'No';
+const yes=v=>v?'Yes':'No';let stateFilter='';
 async function load(){let r=await fetch('/admin/api');if(r.status===401){location.reload();return}if(!r.ok){document.querySelector('#content').textContent='Could not load service status.';return}let d=await r.json(),s=d.service;document.querySelector('#content').innerHTML=
 '<section><h2>Service</h2>'+table(['Check','Value'],[['OrcaSlicer available',yes(s.orca)],['Profiles readable',yes(s.profiles)],['Machine / process / filament profiles',Object.values(s.profile_counts).join(' / ')],['Disk free',Math.round(s.disk_free/1073741824)+' GiB'],['Cache',Math.round(s.cache_bytes/1048576)+' MiB'],['Jobs',Math.round(s.jobs_bytes/1048576)+' MiB'],['Journal',Math.round(s.journal_bytes/1048576)+' MiB']])+'</section>'+
 '<section><h2>Printer monitors</h2>'+table(['Printer','Connected','Fresh'],d.monitors.map(p=>[p.name,yes(p.connected),yes(p.fresh)]))+'</section>'+
 '<section><h2>Marketplace providers</h2>'+table(['Provider','Enabled','Credentials','Last failure'],d.providers.map(p=>[p.name,yes(p.enabled),p.configured?'Configured':'Not configured',p.error||'—']))+'</section>'+
 '<section><h2>Notifications</h2>'+table(['Integration','Configured'],Object.entries(d.notifications).map(([k,v])=>[k,typeof v==='boolean'?yes(v):v]))+'</section>'+
-'<section><h2>Slicing jobs</h2>'+table(['Title','State','Plate','Error'],d.jobs.map(j=>[j.title,j.state,j.plate,j.error||'—']))+'</section>'+
-'<section><h2>Limits</h2>'+table(['Setting','Value'],Object.entries(d.limits))+'</section>'}
-document.querySelector('#logout').onclick=async()=>{await fetch('/admin/logout',{method:'POST'});location.reload()};load();setInterval(load,10000);
+'<section><h2>Delivery status</h2>'+table(['Integration','Last result','Time'],Object.entries(d.delivery).map(([k,v])=>[k,v?(v.success?'Sent':'Failed: '+v.detail):'No delivery recorded',v?new Date(v.time*1000).toLocaleString():'—']))+'</section>'+
+'<section><h2>Slicing jobs</h2><select id="jobstate" onchange="jobFilter()"><option value="">All states</option><option>queued</option><option>downloading</option><option>slicing</option><option>done</option><option>failed</option></select><div id="jobs">'+table(['Title','State','Plate','Error'],d.jobs.map(j=>[j.title,j.state,j.plate,j.error||'—']))+'</div></section>'+
+'<section><h2>Limits</h2>'+table(['Setting','Value'],Object.entries(d.limits))+'</section>'+
+'<section><h2>Maintenance</h2><button onclick="clean(\'failed\')">Clear failed jobs</button> <button onclick="clean(\'cache\')">Clear slice cache</button><p id="cleanup"></p><button onclick="settings()">Edit non-printer settings</button><div id="settings"></div></section>'+
+'<section><h2>Service events</h2>'+table(['Event','Result','Time'],d.events.map(e=>[e.kind+': '+e.detail,yes(e.success),new Date(e.time*1000).toLocaleString()]))+'</section>'+
+'<section><h2>Backup guidance</h2><p>Stop the proxy before taking a consistent backup. On the host, run <code>docker compose -p lantern stop</code>; then archive <code>/data</code> from a temporary container mounting <code>lantern-data</code>. Restart with <code>docker compose -p lantern up -d</code>. Restore by extracting the archive into the same mounted volume while stopped. Keep the host .env and APNs key secure; never share backups containing printer pins or keys.</p></section>';document.querySelector('#jobstate').value=stateFilter;jobFilter()}
+function jobFilter(){let selected=document.querySelector('#jobstate').value;stateFilter=selected;document.querySelectorAll('#jobs tbody tr').forEach(row=>row.hidden=!!selected&&row.children[1].textContent!==selected)}
+async function clean(scope){if(!confirm('Clear '+scope+'? Active jobs are preserved.'))return;let r=await fetch('/admin/cleanup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope})});document.querySelector('#cleanup').textContent=await r.text();load()}
+async function settings(){let r=await fetch('/admin/settings');if(!r.ok)return;let d=await r.json();let box=document.querySelector('#settings');box.innerHTML='';if(!d.editable){box.textContent='Set LANTERN_ENV_FILE to enable editing.';return}for(const [k,v] of Object.entries(d.values)){let row=document.createElement('div'),label=document.createElement('label'),input=document.createElement('input');label.textContent=k+' '+(v.secret&&v.configured?'(configured; leave blank to keep)':'');input.id='setting-'+k;input.type=v.secret?'password':'text';input.value=v.secret?'':v.value;row.append(label,input);box.append(row)}let b=document.createElement('button');b.textContent='Save (restart required)';b.onclick=async()=>{let values={};for(const [k,v] of Object.entries(d.values)){let value=document.querySelector('#setting-'+k).value;if(v.secret&&!value)continue;values[k]=value}let r=await fetch('/admin/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)});alert(r.ok?'Saved. Restart the proxy to apply.':await r.text())};box.append(b)}
+document.querySelector('#logout').onclick=async()=>{await fetch('/admin/logout',{method:'POST'});location.reload()};load();setInterval(()=>{if(!document.querySelector('#settings')?.children.length)load()},10000);
 </script></body></html>"""
