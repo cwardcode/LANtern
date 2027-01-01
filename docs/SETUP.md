@@ -25,7 +25,7 @@ cp .env.example .env
 openssl rand -hex 32
 ```
 
-Put the generated value in `.env` as `LANTERN_TOKEN`; enter the same value on the iPhone. Do not commit `.env`.
+Put the generated value in `.env` as `LANTERN_TOKEN`; enter the same value on the iPhone. To enable the separate browser admin interface, run `openssl rand -hex 32` again and put that **different** value in `.env` as `LANTERN_ADMIN_TOKEN`. Do not commit `.env`.
 
 ```bash
 docker compose up -d --build
@@ -39,7 +39,7 @@ The first build downloads OrcaSlicer and can take several minutes. The proxy use
 docker compose run --rm --user root --entrypoint chown lantern-proxy lantern:lantern /data
 ```
 
-See [Operations](OPERATIONS.md) for variables, notifications, APNs, upgrades and backups.
+See [Operations](OPERATIONS.md) for variables, notifications, APNs, upgrades and backups. The [backend admin interface](OPERATIONS.md#backend-admin-ui) is available at `http://YOUR_SERVER_IP:8787/admin` on a trusted LAN; it manages the proxy only, not the printer.
 
 ## 3. Build and install on iPhone
 

@@ -7,6 +7,9 @@
 | Printer offline or refused | Verify LAN-only/Developer Mode, IP and access code. Allow Local Network access in iOS Settings. Check the printer’s touchscreen. |
 | Proxy returns 401 | Set the same `LANTERN_TOKEN` in the server `.env` and iPhone Settings; restart the proxy after changing it. |
 | Proxy ready is false | Check `/ready`: Orca binary and profiles must be readable; inspect Docker logs and the non-root volume ownership. |
+| Admin page unavailable or login rejected | Set a separate `LANTERN_ADMIN_TOKEN` in the server `.env` and restart; the phone API token is not an admin token. The admin session expires after one hour or a proxy restart. |
+| Admin settings won’t save or don’t take effect | Editing requires `LANTERN_ENV_FILE` (Compose sets `/data/admin.env`). Check field ranges and volume permissions; restart after saving. Existing dashboard overrides take precedence over host `.env` values. |
+| Admin shows no notification delivery | No retained event is not proof of failure. Check integration configuration and service events; the dashboard does not send test notifications. |
 | Camera blank | Enable LAN live view separately. The proxy must reach port 322. Check Diagnostics and proxy logs. |
 | Certificate changed | Verify an intentional printer reset/certificate change. Reset the phone pin in Settings and the corresponding proxy entry in `printer_pins.json` only after verifying. |
 | Download failed or no progress | Some sites do not report total size. Retry from the download manager; if no resume data exists, reopen the site and tap download again. |

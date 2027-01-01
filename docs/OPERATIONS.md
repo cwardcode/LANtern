@@ -30,9 +30,79 @@ docker compose logs --tail 100 lantern-proxy
 
 ## Backend admin UI
 
-Open `http://YOUR_SERVER:8787/admin` from a trusted LAN and sign in using `LANTERN_ADMIN_TOKEN`. It shows service health, disk/cache usage, configured monitors, marketplace failures, notification configuration and slicing jobs. It has no printer controls, Docker socket, credential display or automatic test notifications. The admin token is separate from the phone API token. Keep port 8787 private; use HTTPS if the connection crosses an untrusted network.
+Open `http://YOUR_SERVER_IP:8787/admin` in a browser on a trusted LAN, then enter `LANTERN_ADMIN_TOKEN` from the server’s `.env`. This is **not** `LANTERN_TOKEN`, which the phone uses. Generate separate values for the two tokens; to generate an admin token on the server, run `openssl rand -hex 32`. If the admin token is missing, the UI reports that it is unavailable. After changing it in the host `.env`, restart the proxy. Sign out when finished; sessions also expire after one hour and are invalidated by a proxy restart.
 
-Maintenance actions explicitly clear failed jobs or completed slice cache. Interrupted jobs are preserved. Configuration editing is limited to service settings and writes to the separate `admin.env` file in the Docker data volume; restart the proxy to apply. Secrets are masked and blank fields preserve existing values. The recent 100 service events are persisted in that volume; marketplace failures and the last ntfy/Home Assistant delivery result are shown separately. Backup guidance describes the Docker volume without exporting sensitive files.
+Keep port 8787 private. The default URL uses HTTP, so use HTTPS through a trusted reverse proxy if it crosses an untrusted network, and avoid sharing the token in URLs or screenshots. The admin UI is for service operations only: it cannot move, heat or print on a printer, and it does not expose Docker controls or send test notifications. The dashboard refreshes about every ten seconds while the settings editor is closed.
+
+### Dashboard
+
+| Section | What it tells you |
+|---|---|
+| **Service** | OrcaSlicer binary access, readable profile directories and machine/process/filament profile counts; disk free, cache, jobs and journal usage. |
+| **Printer monitors** | Configured printers and their names/serials. **Connected** is the proxy’s MQTT connection; **Fresh** means a relevant printer report arrived in the last 120 seconds. These are read-only indicators, not controls. |
+| **Marketplace providers** | Which providers are enabled, whether optional credentials are configured, and the most recent failure seen by the proxy. A blank failure is not proof that a marketplace works; a search must actually be attempted. |
+| **Notifications** / **Delivery status** | Which integrations are configured, plus the latest recorded result and timestamp for ntfy, Home Assistant and APNs. “No delivery recorded” means there is no retained event, not that delivery failed. APNs also reports whether sandbox mode is enabled. |
+| **Slicing jobs** | Up to 50 jobs with title, state, plate and error; filter by `queued`, `downloading`, `slicing`, `done` or `failed`. The list is not a live command interface. |
+| **Limits** | Effective slicer concurrency, maximum job count, and cache/journal/ZIP size limits. These reflect the running service; saved edits take effect after restart. |
+| **Service events** | The most recent 100 service, provider, monitor, configuration and cleanup events, plus notification delivery events. Events persist across restarts in `/data/admin-events.json`. |
+
+### Edit service settings
+
+1. Open **Maintenance → Edit non-printer settings**.
+2. Change the allowed settings below and select **Save (restart required)**.
+3. Restart on the Docker host to apply the change:
+
+   ```bash
+   cd ~/lantern
+   docker compose -p lantern up -d --no-build
+   ```
+
+4. Reopen the dashboard and check **Limits**, **Marketplace providers** or **Notifications** as appropriate. `--no-build` is sufficient when only configuration changed; use `--build` when deploying a new code revision.
+
+| Editable setting | Accepted values / purpose |
+|---|---|
+| `SLICER_CONCURRENCY` | `1`–`16`; concurrent Orca jobs. |
+| `MAX_JOB_COUNT` | `1`–`500`; retained job count. |
+| `MAX_CACHE_MB` | `64`–`10000`; completed slicing cache limit in MiB. |
+| `MAX_JOURNAL_MB` | `1`–`10000`; journal size limit in MiB. |
+| `MAX_ZIP_MB` | `1`–`5000`; expanded ZIP size limit in MiB. |
+| `NTFY_SNAPSHOT`, `JOURNAL_CAPTURE` | `true` or `false`; attach a camera snapshot to ntfy alerts / capture journal photos from the proxy. |
+| `THINGIVERSE_TOKEN`, `MYMINIFACTORY_KEY`, `CULTS3D_KEY`, `CULTS3D_USER` | Optional marketplace credentials and Cults3D username. |
+| `NTFY_URL`, `HA_WEBHOOK_URL` | Notification destination URLs. |
+| `HA_MQTT_HOST`, `HA_MQTT_PORT`, `HA_MQTT_USER`, `HA_MQTT_PASSWORD` | Home Assistant MQTT connection settings; port `1`–`65535`. |
+
+Docker Compose sets `LANTERN_ENV_FILE=/data/admin.env`. The dashboard writes its overrides to that separate file in the named data volume, not to the host `.env`. Overrides take precedence over matching host `.env` values after restart; changing a host variable alone will not override an existing dashboard value. Leave a secret field blank to preserve the current value; it is never redisplayed. To clear a secret, remove its override from `/data/admin.env` and also remove it from the host `.env` if set there, then restart. Printer IPs, serials and access codes, API/admin tokens, APNs keys and Docker settings are not editable here; manage those on the host.
+
+### Clear failed jobs or slice cache
+
+Use **Maintenance → Clear failed jobs** or **Clear slice cache**; each asks for confirmation. Failed-job cleanup preserves interrupted jobs marked failed after a restart and does not remove active jobs. Cache cleanup removes completed `.3mf` cache files, not model uploads, phone history or printer SD-card files. The proxy may need to slice again after clearing cache. The dashboard shows how many entries were removed.
+
+### Backup and restore
+
+The dashboard provides guidance; it does not download, upload or restore backups. For a consistent backup, stop the service on the Docker host first. The named volume is declared as `lantern-data`; Compose prefixes it with the project name (for example `lantern_lantern-data`). Confirm the name with `docker volume ls` and use it below:
+
+```bash
+cd ~/lantern
+docker compose -p lantern stop lantern-proxy
+VOLUME=lantern_lantern-data
+umask 077
+docker run --rm -v "$VOLUME:/data:ro" -v "$PWD:/backup" alpine:3.21 \
+  tar -czf /backup/lantern-data.tgz -C /data .
+docker compose -p lantern up -d --no-build
+```
+
+Restore only to a verified empty volume or a disposable copy after stopping the service:
+
+```bash
+docker compose -p lantern stop lantern-proxy
+docker run --rm -v "$VOLUME:/data" -v "$PWD:/backup:ro" alpine:3.21 \
+  tar -xzf /backup/lantern-data.tgz -C /data
+docker compose -p lantern run --rm --no-deps --user root --entrypoint chown \
+  lantern-proxy -R lantern:lantern /data
+docker compose -p lantern up -d --no-build
+```
+
+Back up the host `.env` separately and securely; it is not in this volume. The archive may contain printer certificate pins, APNs keys/tokens and admin overrides with marketplace or notification secrets. Do not share it. The phone’s history, inventory, local models and downloads require a separate backup in **Settings → Backup & restore**.
 
 ## Notifications
 
