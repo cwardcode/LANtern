@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 from starlette.background import BackgroundTask
 
-from . import apns, config, firmware, hms, jobs, journal, mesh, monitor, printer_ftp, profiles, slicer, threemf
+from . import admin, apns, config, firmware, hms, jobs, journal, mesh, monitor, printer_ftp, profiles, slicer, threemf
 from .providers import all_providers
 from .providers.base import ProviderUnsupported
 
@@ -38,6 +38,7 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="LANtern proxy", lifespan=lifespan)
+app.include_router(admin.router)
 
 
 def auth(request: Request, authorization: str = Header(default=""), token: str = ""):
@@ -175,7 +176,10 @@ async def search(response: FastAPIResponse, q: str = "", page: int = 1, sort: st
             return await avail[n].search(q, page, sort, nsfw)
         except Exception as e:
             log.warning("Marketplace search failed for %s: %s", n, _failure_reason(e))
+            admin.provider_status(n, _failure_reason(e))
             return None
+        else:
+            admin.provider_status(n)
 
     results = await asyncio.gather(*(one(n) for n in names))
     failed = [name for name, result in zip(names, results) if result is None]

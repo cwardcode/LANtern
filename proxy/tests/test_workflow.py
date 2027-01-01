@@ -182,6 +182,22 @@ def test_custom_filament_validation_and_hms_steps(monkeypatch):
     assert asyncio.run(hms.lookup(1,2))["steps"]
 
 
+def test_admin_requires_separate_token_and_never_exposes_secrets(monkeypatch):
+    from app import admin
+    monkeypatch.setenv("LANTERN_ADMIN_TOKEN", "admin-secret")
+    monkeypatch.setattr(config, "API_TOKEN", "phone-secret")
+    client = TestClient(app)
+    assert client.get("/admin/api").status_code == 401
+    assert client.post("/admin/login", json={"token": "phone-secret"}).status_code == 401
+    assert client.post("/admin/login", json={"token": "admin-secret"}).status_code == 200
+    response = client.get("/admin/api")
+    assert response.status_code == 200
+    assert "admin-secret" not in response.text and "phone-secret" not in response.text
+    assert "service" in response.json() and "jobs" in response.json()
+    assert client.post("/admin/logout").status_code == 200
+    assert client.get("/admin/api").status_code == 401
+
+
 def test_color_cache_changes_and_cli_flags(tmp_path, monkeypatch):
     src = tmp_path / "a.stl"; src.write_bytes(stl())
     key = jobs.cache_key(src, "M", "P", ["A", "A"], {}, colors=["#FFFFFF", "#FF0000"])

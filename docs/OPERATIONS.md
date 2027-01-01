@@ -7,6 +7,7 @@
 | Variable | Purpose |
 |---|---|
 | `LANTERN_TOKEN` | Required shared API token; enter the same value on the phone. |
+| `LANTERN_ADMIN_TOKEN` | Separate admin UI token. Generate it independently; `/admin` remains unavailable without it. |
 | `ALLOW_UNAUTHENTICATED` | Defaults to `false`; only enable on an isolated, trusted LAN if intentionally disabling authentication. |
 | `PRINTER_TARGETS` | Optional comma-separated printer IPs/hostnames; otherwise only private LAN IPs are accepted. |
 | `PRINTER_IP`, `PRINTER_SERIAL`, `PRINTER_ACCESS_CODE` | Primary always-on monitor. |
@@ -26,6 +27,10 @@ docker compose logs --tail 100 lantern-proxy
 ```
 
 `/health` is liveness and enabled-provider information. `/ready` reports slicer/profile access and monitor connectivity/freshness. Docker disables access logs to avoid recording access codes and tokens in URL query strings.
+
+## Backend admin UI
+
+Open `http://YOUR_SERVER:8787/admin` from a trusted LAN and sign in using `LANTERN_ADMIN_TOKEN`. It shows service health, disk/cache usage, configured monitors, marketplace failures, notification configuration and slicing jobs. It is read-only: no printer controls, Docker socket, credential display or automatic test notifications. The admin token is separate from the phone API token. Keep port 8787 private; use HTTPS if the connection crosses an untrusted network.
 
 ## Notifications
 
