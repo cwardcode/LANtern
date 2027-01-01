@@ -13,6 +13,7 @@ struct SettingsView: View {
     @AppStorage("alertsFinished") private var alertsFinished = true
     @AppStorage("alertsFailed") private var alertsFailed = true
     @AppStorage("alertsRunout") private var alertsRunout = true
+    @AppStorage("alertsFirstLayer") private var alertsFirstLayer = true
     @AppStorage("powerURL") private var powerURL = ""
     @State private var sensorURL = ""
     @State private var sensorToken = ""
@@ -21,6 +22,7 @@ struct SettingsView: View {
     @State private var alertFinished = true
     @State private var alertFailed = true
     @State private var alertRunout = true
+    @State private var alertFirstLayer = true
     @State private var alertQuiet = false
     @State private var escalation = 0
 
@@ -106,17 +108,20 @@ struct SettingsView: View {
                     Toggle("Print finished", isOn: $alertsFinished)
                     Toggle("Print failed", isOn: $alertsFailed)
                     Toggle("Filament runout", isOn: $alertsRunout)
+                    Toggle("First layer ready to review", isOn: $alertsFirstLayer)
                     Toggle("Quiet hours (22:00–07:00)", isOn: $quietHours)
                 }
                 Section("This printer’s alerts") {
                     Toggle("Finished", isOn: $alertFinished)
                     Toggle("Failed", isOn: $alertFailed)
                     Toggle("Runout", isOn: $alertRunout)
+                    Toggle("First layer", isOn: $alertFirstLayer)
                     Toggle("Quiet hours", isOn: $alertQuiet)
                     Stepper("Escalate after \(escalation) min (0 off)", value: $escalation, in: 0...60)
                     Button("Save printer alerts") {
                         if let id = store.selectedPrinter {
-                            store.alertSettings[id] = AlertSettings(finished: alertFinished, failed: alertFailed, runout: alertRunout, quiet: alertQuiet, escalationMinutes: escalation)
+                            var settings = AlertSettings(finished: alertFinished, failed: alertFailed, runout: alertRunout, quiet: alertQuiet, escalationMinutes: escalation)
+                            settings.firstLayer = alertFirstLayer; store.alertSettings[id] = settings
                         }
                     }
                 }
@@ -165,7 +170,7 @@ struct SettingsView: View {
             .onAppear {
                 if let id = store.selectedPrinter {
                     let a = store.alertSettings[id] ?? AlertSettings()
-                    alertFinished = a.finished; alertFailed = a.failed; alertRunout = a.runout; alertQuiet = a.quiet; escalation = a.escalationMinutes
+                    alertFinished = a.finished; alertFailed = a.failed; alertRunout = a.runout; alertQuiet = a.quiet; escalation = a.escalationMinutes; alertFirstLayer = a.firstLayer
                     let s = store.sensors[id] ?? SensorSettings()
                     sensorURL = s.url; sensorToken = Keychain.get("sensorToken.\(id.uuidString)") ?? s.token; sensorTemp = s.temperature; sensorHumidity = s.humidity
                 }

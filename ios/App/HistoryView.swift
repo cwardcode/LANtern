@@ -693,7 +693,8 @@ struct ImportView: View {
             var record = PrintRecord(title: job.title, source: model?.provider ?? "import", sdPath: up.remoteName,
                                      md5: up.md5, thumbnail: model?.thumbnail, filaments: job.filamentInfo, plate: job.plate)
             record.preset = preset
-            record.modelID = model?.marketplaceIdentity ?? queued.map { "local:\($0.file)" }
+            record.modelID = model?.marketplaceIdentity ?? queued.map { "local:\($0.file)" } ??
+                file.flatMap { url in store.models.first(where: { store.modelURL($0) == url }).map { "local:\($0.id.uuidString)" } }
             record.estimatedSeconds = job.prediction.flatMap { $0 > 0 ? $0 : nil }
             guard store.launch(record, mapping: mapping, options: options) else {
                 status = store.lastError ?? "Unable to send the print request"

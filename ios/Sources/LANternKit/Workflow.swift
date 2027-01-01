@@ -23,6 +23,18 @@ public struct ModelRevision: Codable, Identifiable, Sendable {
     public init(model: UUID, name: String, file: String) { self.model = model; self.name = name; self.file = file }
 }
 
+public enum ModelWorkflow {
+    public static func history(_ model: LocalModel, records: [PrintRecord]) -> [PrintRecord] {
+        let id = "local:\(model.id.uuidString)"
+        return records.filter { $0.modelID == id || $0.modelID == nil && $0.title == model.name }.sorted { $0.date > $1.date }
+    }
+    public static func knownGood(_ model: LocalModel, records: [PrintRecord], baseline: UUID?) -> PrintRecord? {
+        let attempts = history(model, records: records)
+        return baseline.flatMap { id in attempts.first { $0.id == id && !$0.sdPath.isEmpty } } ??
+            attempts.first { $0.state == .finished && !$0.sdPath.isEmpty }
+    }
+}
+
 public struct Analytics: Sendable {
     public let finished: Int
     public let failed: Int
@@ -79,9 +91,20 @@ public struct AlertSettings: Codable, Equatable, Sendable {
     public var runout = true
     public var quiet = false
     public var escalationMinutes = 0
+    public var firstLayer = true
     public init() {}
     public init(finished: Bool, failed: Bool, runout: Bool, quiet: Bool, escalationMinutes: Int) {
         self.finished = finished; self.failed = failed; self.runout = runout; self.quiet = quiet; self.escalationMinutes = escalationMinutes
+    }
+    enum CodingKeys: String, CodingKey { case finished, failed, runout, quiet, escalationMinutes, firstLayer }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        finished = try c.decodeIfPresent(Bool.self, forKey: .finished) ?? true
+        failed = try c.decodeIfPresent(Bool.self, forKey: .failed) ?? true
+        runout = try c.decodeIfPresent(Bool.self, forKey: .runout) ?? true
+        quiet = try c.decodeIfPresent(Bool.self, forKey: .quiet) ?? false
+        escalationMinutes = try c.decodeIfPresent(Int.self, forKey: .escalationMinutes) ?? 0
+        firstLayer = try c.decodeIfPresent(Bool.self, forKey: .firstLayer) ?? true
     }
 }
 

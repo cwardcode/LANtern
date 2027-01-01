@@ -1,6 +1,8 @@
 import LANternKit
 import SwiftUI
 import UniformTypeIdentifiers
+import UserNotifications
+import ActivityKit
 
 struct DiagnosticsView: View {
     @EnvironmentObject var store: AppStore
@@ -9,6 +11,8 @@ struct DiagnosticsView: View {
     @State private var bundle = false
     @State private var document: BackupFile?
     @State private var connectionHint = ""
+    @State private var notificationPermission = "Not checked"
+    @State private var push: ProxyClient.Diagnostics.Push?
 
     var body: some View {
         Form {
@@ -32,6 +36,27 @@ struct DiagnosticsView: View {
                     Text("Camera checks read a frame only. No movement, heating or print command is sent.").font(.caption).foregroundStyle(.secondary)
                     if !connectionHint.isEmpty { Text(connectionHint).font(.footnote).foregroundStyle(.orange) }
             }
+            Section("Closed-app notifications") {
+                LabeledContent("iPhone notifications", value: notificationPermission)
+                LabeledContent("Live Activities", value: ActivityAuthorizationInfo().areActivitiesEnabled ? "Enabled" : "Disabled or unavailable")
+                if let push {
+                    LabeledContent("Proxy APNs", value: push.enabled ? (push.sandbox ? "Configured (sandbox)" : "Configured (production)") : "Not configured")
+                    ForEach(["start","update"], id: \.self) { kind in
+                        let value = push.kinds[kind]
+                        VStack(alignment: .leading) {
+                            Text("\(kind.capitalized): \(push.tokens[kind] ?? 0) tokens").font(.headline)
+                            if let date = value?.success { Text("Apple last accepted: \(Date(timeIntervalSince1970: date).formatted())").font(.caption) }
+                            if let date = value?.failure { Text("Last failure: \(Date(timeIntervalSince1970: date).formatted())").font(.caption).foregroundStyle(.orange) }
+                            if let count = value?.invalidatedCount, count > 0 { Text("Invalidated tokens: \(count)").font(.caption).foregroundStyle(.orange) }
+                            if let detail = value?.detail { Text(detail).font(.caption).foregroundStyle(.orange) }
+                        }
+                    }
+                    Text(push.guidance).font(.caption).foregroundStyle(.secondary)
+                }
+                Button("Check iPhone permissions") { Task { await permissions() } }
+                Button("Open iPhone settings") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
+                Text("Apple acceptance does not prove an alert appeared. Reopen LANtern after a token is invalidated; it registers a fresh token when iOS provides one.").font(.caption)
+            }
             Section("Hardware verification") {
                 NavigationLink("Supervised hardware checklist") { HardwareChecklistView() }
             }
@@ -51,6 +76,18 @@ struct DiagnosticsView: View {
             }
         }.navigationTitle("Diagnostics")
             .fileExporter(isPresented: $bundle, document: document, contentType: .json, defaultFilename: "LANtern-support") { _ in }
+            .task { await permissions() }
+    }
+
+    func permissions() async {
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        switch settings.authorizationStatus {
+        case .authorized: notificationPermission = "Allowed"
+        case .provisional, .ephemeral: notificationPermission = "Provisional"
+        case .denied: notificationPermission = "Denied"
+        case .notDetermined: notificationPermission = "Not requested"
+        @unknown default: notificationPermission = "Unknown"
+        }
     }
 
     func run() async {
@@ -91,6 +128,7 @@ struct DiagnosticsView: View {
         }
         do {
             let d = try await proxy.diagnostics(serial: serial)
+            push = d.push
             results.append("APNs: \(d.apns ? "configured" : "not configured"); \(d.sandbox ? "sandbox" : "production"); tokens start=\(d.startTokens), update=\(d.updateTokens)")
             let detail = d.monitorConnected == true ? "connected" : (d.monitorError.flatMap { $0.isEmpty ? nil : $0 } ?? "configured, waiting for printer")
             results.append("Proxy printer monitor: \(d.monitor ? detail : "not configured; set PRINTER_* on the proxy")")

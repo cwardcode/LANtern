@@ -128,6 +128,7 @@ struct LocalLibraryView: View {
                     Button("Edit") { editing = model }
                     Button("Revisions") { revisions = model }
                     Button("Project bundle") { bundle = model }
+                    Button("Print workflow") { bundle = model }
                     Button("Delete", role: .destructive) { store.removeModel(model) }
                 }
             }

@@ -75,8 +75,23 @@ struct ModelBundleView: View {
     let model: LocalModel
     @State private var bundle: ModelBundle?
     @State private var link = ""
+    @State private var reprint: PrintRecord?
     var body: some View {
         Form {
+            Section("Print workflow") {
+                if let good = store.knownGood(model) {
+                    Text("Known-good: \(good.title) · \(good.date.formatted(date: .abbreviated, time: .omitted))")
+                    Button("Print again") { reprint = good }.buttonStyle(.borderedProminent)
+                } else {
+                    Text("No successful attempt with a reusable printer file yet.").foregroundStyle(.secondary)
+                }
+                ForEach(store.modelHistory(model).prefix(3)) { record in
+                    VStack(alignment: .leading) {
+                        Text("\(record.stateLabel) · \(record.date.formatted(date: .abbreviated, time: .omitted))")
+                        if let quality = record.quality { Text(quality.rawValue).font(.caption).foregroundStyle(.secondary) }
+                    }
+                }
+            }
             TextField("Project notes", text: Binding(get: { bundle?.notes ?? "" }, set: { bundle?.notes = $0 }), axis: .vertical)
             TextField("Known-good recipe / instructions", text: Binding(get: { bundle?.recipe ?? "" }, set: { bundle?.recipe = $0 }), axis: .vertical)
             Picker("Preset", selection: Binding(get: { bundle?.preset }, set: { bundle?.preset = $0 })) {
@@ -91,9 +106,11 @@ struct ModelBundleView: View {
                 if let url = URL(string: value) { Link(value, destination: url) }
             }
             Section("Revisions") {
-                ForEach(store.revisions.filter { $0.model == model.id }) { Text($0.name) }
+                NavigationLink("View and restore revisions") { RevisionsView(model: model) }
+                ForEach(store.revisions.filter { $0.model == model.id }.prefix(3)) { Text($0.name) }
             }
         }.navigationTitle(model.name)
+        .sheet(item: $reprint) { ReprintSheet(record: $0) }
         .onAppear { bundle = store.bundle(model) }
         .onChange(of: bundle?.notes) { if let bundle { store.saveBundle(bundle) } }
         .onChange(of: bundle?.recipe) { if let bundle { store.saveBundle(bundle) } }

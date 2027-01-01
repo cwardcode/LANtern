@@ -24,7 +24,7 @@ def list_profiles(kind: str) -> list[str]:
 
 
 def public_profile(kind: str, name: str) -> dict:
-    if kind not in ("process", "filament"): raise ValueError("Unsupported profile kind.")
+    if kind not in ("machine", "process", "filament"): raise ValueError("Unsupported profile kind.")
     data = resolve(kind, name)
     return {"kind": kind, "name": name, "data": data}
 

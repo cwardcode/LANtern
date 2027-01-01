@@ -126,6 +126,19 @@ final class AppStore: ObservableObject {
         history.filter { $0.quality != nil && (model != nil && $0.modelID == model || $0.title == title) }
     }
 
+    func modelHistory(_ model: LocalModel) -> [PrintRecord] {
+        ModelWorkflow.history(model, records: history)
+    }
+
+    func knownGood(_ model: LocalModel) -> PrintRecord? {
+        ModelWorkflow.knownGood(model, records: history, baseline: bundle(model).baseline)
+    }
+
+    var pendingFirstLayer: PrintRecord? {
+        history.first { $0.started != nil && $0.firstLayerPrompted && $0.firstLayerReview == nil &&
+            (!$0.terminal || $0.ended.map { Date().timeIntervalSince($0) < 3600 } == true) }
+    }
+
     func estimateCost(_ job: SliceJob, mapping: [Int]) -> Double {
         let ids = mapping.map { scopedInventory.spool(inSlot: $0)?.id }
         return inventory.cost(grams: job.filamentInfo.map(\.usedG), spoolIDs: ids, fallback: costs.filamentPerKg) +
@@ -873,6 +886,7 @@ final class AppStore: ObservableObject {
         if title.contains("finished") && !(settings?.finished ?? (defaults.object(forKey: "alertsFinished") == nil || defaults.bool(forKey: "alertsFinished"))) { return }
         if title.contains("failed") && !(settings?.failed ?? (defaults.object(forKey: "alertsFailed") == nil || defaults.bool(forKey: "alertsFailed"))) { return }
         if title.contains("ran out") && !(settings?.runout ?? (defaults.object(forKey: "alertsRunout") == nil || defaults.bool(forKey: "alertsRunout"))) { return }
+        if title.contains("First layer") && !(settings?.firstLayer ?? (defaults.object(forKey: "alertsFirstLayer") == nil || defaults.bool(forKey: "alertsFirstLayer"))) { return }
         if settings?.quiet ?? defaults.bool(forKey: "quietHours") {
             let hour = Calendar.current.component(.hour, from: Date())
             if hour >= 22 || hour < 7 { return }
@@ -967,8 +981,16 @@ final class AppStore: ObservableObject {
                 costs.estimate(grams: 0, seconds: seconds)
         }
         if before != record.state || library.history[i] != record { library.update(record) }
-        if journalCaptures, state.jobName == record.title, state.layer == 1 && state.totalLayers > 1 && state.gcodeState == "RUNNING" {
+        if journalCaptures, state.jobName == record.title, state.layer == 1 && state.gcodeState == "RUNNING" {
             captureTimeline(record.id, stage: "First layer", printer: printer)
+        }
+        if state.jobName == record.title, state.layer == 1, state.gcodeState == "RUNNING",
+           record.started != nil, record.firstLayerReview == nil, !record.firstLayerPrompted {
+            record.firstLayerPrompted = true
+            library.update(record)
+            notify("First layer ready · \(printers.first { $0.id == printer }?.display ?? "Printer")",
+                   "\(record.title): open LANtern to review the camera. No printer command is sent.", printer: printer)
+            if journalCaptures { captureTimeline(record.id, stage: "First layer", printer: printer) }
         }
         if journalCaptures, before != record.state, record.state == .finished || record.state == .failed {
             captureTimeline(record.id, stage: record.state == .finished ? "Finished" : "Failed", printer: printer)

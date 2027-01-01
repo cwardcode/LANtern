@@ -118,4 +118,27 @@ final class ModelDownloadTests: XCTestCase {
         let old = try JSONDecoder().decode(ModelBundle.self, from: legacy)
         XCTAssertEqual(old.notes, "old"); XCTAssertEqual(old.recipe, "")
     }
+
+    func testModelWorkflowUsesIdentityAndKnownGoodFallback() {
+        let model = LocalModel(name: "Cube", file: "cube.stl")
+        var old = PrintRecord(date: Date().addingTimeInterval(-100), title: "Cube", source: "import", sdPath: "old", md5: "m")
+        old.state = .finished; old.modelID = "local:\(model.id.uuidString)"
+        var recent = PrintRecord(title: "Cube", source: "import", sdPath: "new", md5: "m")
+        recent.state = .finished
+        let unrelated = PrintRecord(title: "Cube", source: "marketplace", sdPath: "other", md5: "m")
+        var explicit = unrelated; explicit.modelID = "other:1"
+        XCTAssertEqual(ModelWorkflow.history(model, records: [old, recent, explicit]).map(\.id), [recent.id, old.id])
+        XCTAssertEqual(ModelWorkflow.knownGood(model, records: [old, recent], baseline: old.id)?.id, old.id)
+        XCTAssertEqual(ModelWorkflow.knownGood(model, records: [old, recent], baseline: nil)?.id, recent.id)
+    }
+
+    func testFirstLayerReviewDefaultsAndReset() throws {
+        var record = PrintRecord(title: "Cube", source: "import", sdPath: "a", md5: "m")
+        record.firstLayerPrompted = true; record.firstLayerReview = "Good"
+        let decoded = try JSONDecoder().decode(PrintRecord.self, from: JSONEncoder().encode(record))
+        XCTAssertTrue(decoded.firstLayerPrompted); XCTAssertEqual(decoded.firstLayerReview, "Good")
+        record.retry(); XCTAssertFalse(record.firstLayerPrompted); XCTAssertNil(record.firstLayerReview)
+        let legacy = Data(#"{"finished":true}"#.utf8)
+        XCTAssertTrue(try JSONDecoder().decode(AlertSettings.self, from: legacy).firstLayer)
+    }
 }

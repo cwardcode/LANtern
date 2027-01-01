@@ -74,8 +74,11 @@ struct DashboardView: View {
                         case .alerts: if !s.hms.isEmpty { alertsCard }
                         }
                     }
-                    if s.layer == 1, s.isPrinting, let record = store.history.first(where: { $0.title == s.jobName && $0.started != nil && $0.firstLayerReview == nil }) {
-                        Button("Review first layer") { firstLayer = record }.buttonStyle(.bordered)
+                    if let record = store.pendingFirstLayer {
+                        Card(title: "First layer ready to review", icon: "camera") {
+                            Text(record.title)
+                            Button("Review first layer") { firstLayer = record }.buttonStyle(.borderedProminent)
+                        }
                     }
                     if let id = store.selectedPrinter, let reading = store.sensorReadings[id] {
                         Card(title: "Room sensor", icon: "thermometer") {

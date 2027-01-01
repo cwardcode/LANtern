@@ -219,11 +219,29 @@ public struct ProxyClient: Sendable {
     }
 
     public struct Diagnostics: Decodable, Sendable {
+        public struct Push: Decodable, Sendable {
+            public struct Kind: Decodable, Sendable {
+                public let registered: Double?
+                public let attempt: Double?
+                public let success: Double?
+                public let failure: Double?
+                public let invalidated: Double?
+                public let invalidatedCount: Int?
+                public let detail: String?
+                enum CodingKeys: String, CodingKey { case registered, attempt, success, failure, invalidated, invalidatedCount = "invalidated_count", detail }
+            }
+            public let enabled: Bool
+            public let sandbox: Bool
+            public let tokens: [String: Int]
+            public let kinds: [String: Kind]
+            public let guidance: String
+        }
         public let apns, sandbox, monitor: Bool
         public let startTokens, updateTokens: Int
         public let monitorConnected: Bool?
         public let monitorError: String?
-        enum CodingKeys: String, CodingKey { case apns, sandbox, monitor, startTokens = "start_tokens", updateTokens = "update_tokens", monitorConnected = "monitor_connected", monitorError = "monitor_error" }
+        public let push: Push?
+        enum CodingKeys: String, CodingKey { case apns, sandbox, monitor, startTokens = "start_tokens", updateTokens = "update_tokens", monitorConnected = "monitor_connected", monitorError = "monitor_error", push }
     }
 
     public func health() async throws -> Bool {

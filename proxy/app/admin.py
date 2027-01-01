@@ -4,6 +4,7 @@ import json
 import os
 import secrets
 import shutil
+import tarfile
 import threading
 import time
 from pathlib import Path
@@ -11,7 +12,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
-from . import apns, config, jobs, monitor, operations, profiles
+from . import apns, backups, config, jobs, monitor, operations, profiles
 from .providers import all_providers
 
 router = APIRouter(prefix="/admin")
@@ -90,6 +91,56 @@ async def save_settings(request: Request):
 def events(request: Request):
     _require(request)
     return operations.events()
+
+
+@router.get("/profiles")
+def profile_list(request: Request):
+    _require(request)
+    return {kind: profiles.list_profiles(kind) for kind in ("machine", "process", "filament")}
+
+
+@router.get("/profiles/{kind}/{name}")
+def profile_detail(kind: str, name: str, request: Request):
+    _require(request)
+    try: return profiles.public_profile(kind, name)
+    except (ValueError, KeyError) as e: raise HTTPException(422, str(e)) from e
+
+
+@router.get("/jobs/{job_id}")
+def job_detail(job_id: str, request: Request):
+    _require(request)
+    job = jobs.JOBS.get(job_id) or jobs.restore(job_id)
+    if not job: raise HTTPException(404, "Unknown job")
+    return {"id": job.id, "title": job.title, "state": job.state, "provenance": job.provenance}
+
+
+@router.get("/backups")
+def backup_status(request: Request):
+    _require(request)
+    return backups.status()
+
+
+@router.get("/backups/preview")
+def backup_preview(request: Request):
+    _require(request)
+    try: return backups.preview()
+    except (OSError, ValueError, tarfile.TarError) as e: raise HTTPException(422, str(e)) from e
+
+
+@router.post("/backups")
+def backup_create(request: Request):
+    _require(request)
+    try: return backups.create()
+    except (OSError, ValueError, tarfile.TarError) as e: raise HTTPException(422, str(e)) from e
+
+
+@router.post("/backups/restore")
+async def backup_restore(request: Request):
+    _require(request)
+    data = await request.json()
+    if not isinstance(data, dict) or data.get("confirm") is not True: raise HTTPException(422, "Explicit restore confirmation is required.")
+    try: return backups.restore()
+    except (OSError, ValueError, tarfile.TarError) as e: raise HTTPException(422, str(e)) from e
 
 
 @router.post("/cleanup")
@@ -186,6 +237,7 @@ def status(request: Request):
                               "apns": apns.enabled(), "sandbox": config.APNS_SANDBOX, "journal_capture": config.JOURNAL_CAPTURE},
             "delivery": {kind: next((event for event in operations.events() if event["kind"] == kind), None)
                          for kind in ("ntfy", "home_assistant", "apns")},
+            "push": {p["serial"]: apns.diagnostics(p["serial"]) for p in config.printer_configs()} or {"Unscoped": apns.diagnostics()},
             "limits": {"concurrency": config.SLICER_CONCURRENCY, "jobs": config.MAX_JOB_COUNT, "cache_mb": config.MAX_CACHE_BYTES // (1024*1024),
                        "journal_mb": config.MAX_JOURNAL_BYTES // (1024*1024), "zip_mb": config.MAX_ZIP_BYTES // (1024*1024)},
             "jobs": _job_list(), "events": operations.events(), "backup": {"volume": "lantern-data", "safe": ["jobs","cache","journal"], "secrets": ["apns.p8","printer_pins.json"]}}
@@ -202,20 +254,27 @@ _HTML = """<!doctype html><html><head><meta name="viewport" content="width=devic
 <script>
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const table=(headers,rows)=>'<table><thead><tr>'+headers.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(c=>'<td>'+esc(c)+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
-const yes=v=>v?'Yes':'No';let stateFilter='';
+const yes=v=>v?'Yes':'No';let stateFilter='',backupPinned=false;
 async function load(){let r=await fetch('/admin/api');if(r.status===401){location.reload();return}if(!r.ok){document.querySelector('#content').textContent='Could not load service status.';return}let d=await r.json(),s=d.service;document.querySelector('#content').innerHTML=
 '<section><h2>Service</h2>'+table(['Check','Value'],[['OrcaSlicer available',yes(s.orca)],['Profiles readable',yes(s.profiles)],['Machine / process / filament profiles',Object.values(s.profile_counts).join(' / ')],['Disk free',Math.round(s.disk_free/1073741824)+' GiB'],['Cache',Math.round(s.cache_bytes/1048576)+' MiB'],['Jobs',Math.round(s.jobs_bytes/1048576)+' MiB'],['Journal',Math.round(s.journal_bytes/1048576)+' MiB']])+'</section>'+
 '<section><h2>Printer monitors</h2>'+table(['Printer','Connected','Fresh'],d.monitors.map(p=>[p.name,yes(p.connected),yes(p.fresh)]))+'</section>'+
 '<section><h2>Marketplace providers</h2>'+table(['Provider','Enabled','Credentials','Last failure'],d.providers.map(p=>[p.name,yes(p.enabled),p.configured?'Configured':'Not configured',p.error||'—']))+'</section>'+
 '<section><h2>Notifications</h2>'+table(['Integration','Configured'],Object.entries(d.notifications).map(([k,v])=>[k,typeof v==='boolean'?yes(v):v]))+'</section>'+
 '<section><h2>Delivery status</h2>'+table(['Integration','Last result','Time'],Object.entries(d.delivery).map(([k,v])=>[k,v?(v.success?'Sent':'Failed: '+v.detail):'No delivery recorded',v?new Date(v.time*1000).toLocaleString():'—']))+'</section>'+
-'<section><h2>Slicing jobs</h2><select id="jobstate" onchange="jobFilter()"><option value="">All states</option><option>queued</option><option>downloading</option><option>slicing</option><option>done</option><option>failed</option></select><div id="jobs">'+table(['Title','State','Plate','Error'],d.jobs.map(j=>[j.title,j.state,j.plate,j.error||'—']))+'</div></section>'+
+'<section><h2>Push diagnostics</h2><p>Apple acceptance is not proof of display on an iPhone. Check iPhone notification and Live Activity permissions if a push is accepted but never appears.</p>'+Object.entries(d.push).map(([serial,p])=>'<h3>'+esc(serial)+'</h3>'+table(['Kind','Tokens','Registered','Last accepted','Last failure','Invalidated','Detail'],Object.entries(p.kinds).map(([k,v])=>[k,p.tokens[k],v.registered?new Date(v.registered*1000).toLocaleString():'—',v.success?new Date(v.success*1000).toLocaleString():'—',v.failure?new Date(v.failure*1000).toLocaleString():'—',v.invalidated_count||0,v.detail||'—']))).join('')+'</section>'+
+'<section><h2>Slicing jobs</h2><select id="jobstate" onchange="jobFilter()"><option value="">All states</option><option>queued</option><option>downloading</option><option>slicing</option><option>done</option><option>failed</option></select><div id="jobs">'+table(['Title','State','Plate','Error'],d.jobs.map(j=>[j.title,j.state,j.plate,j.error||'—']))+'</div><select id="jobid"><option value="">Select job for provenance</option>'+d.jobs.map(j=>'<option value="'+esc(j.id)+'">'+esc(j.title)+'</option>').join('')+'</select><button onclick="jobDetail()">Show provenance</button><pre id="jobdetail"></pre></section>'+
+'<section><h2>Slicing profiles</h2><select id="profilekind" onchange="profileNames()"><option value="machine">Machine</option><option value="process">Process</option><option value="filament">Filament</option></select><button onclick="profileNames()">Load profiles</button><div><select id="profilea"></select><select id="profileb"><option value="">Compare with…</option></select><button onclick="profileDetail()">Inspect / compare</button></div><pre id="profiledetail"></pre></section>'+
 '<section><h2>Limits</h2>'+table(['Setting','Value'],Object.entries(d.limits))+'</section>'+
 '<section><h2>Maintenance</h2><button onclick="clean(\'failed\')">Clear failed jobs</button> <button onclick="clean(\'cache\')">Clear slice cache</button><p id="cleanup"></p><button onclick="settings()">Edit non-printer settings</button><div id="settings"></div></section>'+
 '<section><h2>Service events</h2>'+table(['Event','Result','Time'],d.events.map(e=>[e.kind+': '+e.detail,yes(e.success),new Date(e.time*1000).toLocaleString()]))+'</section>'+
-'<section><h2>Backup guidance</h2><p>Stop the proxy before taking a consistent backup. On the host, run <code>docker compose -p lantern stop</code>; then archive <code>/data</code> from a temporary container mounting <code>lantern-data</code>. Restart with <code>docker compose -p lantern up -d</code>. Restore by extracting the archive into the same mounted volume while stopped. Keep the host .env and APNs key secure; never share backups containing printer pins or keys.</p></section>';document.querySelector('#jobstate').value=stateFilter;jobFilter()}
+'<section><h2>Server backup</h2><p>Backups stay on this server. They include job manifests/results, journal photos and service events; credentials, printer pins and APNs keys are excluded. Restore replaces only archived paths and is blocked while slicing is active.</p><button onclick="backupAction(\'create\')">Create backup</button><button onclick="backupAction(\'preview\')">Preview restore</button><button onclick="backupAction(\'restore\')">Restore backup</button><button onclick="backupStatus(true)">Refresh status</button><pre id="backup"></pre></section>';document.querySelector('#jobstate').value=stateFilter;jobFilter();backupStatus()}
 function jobFilter(){let selected=document.querySelector('#jobstate').value;stateFilter=selected;document.querySelectorAll('#jobs tbody tr').forEach(row=>row.hidden=!!selected&&row.children[1].textContent!==selected)}
+async function jobDetail(){let id=document.querySelector('#jobid').value;if(!id)return;let r=await fetch('/admin/jobs/'+id);document.querySelector('#jobdetail').textContent=r.ok?JSON.stringify((await r.json()).provenance,null,2):await r.text()}
+async function profileNames(){let kind=document.querySelector('#profilekind').value,r=await fetch('/admin/profiles');if(!r.ok)return;let d=await r.json();for(const id of ['profilea','profileb']){let el=document.querySelector('#'+id);el.innerHTML=(id==='profileb'?'<option value="">Compare with…</option>':'')+d[kind].map(n=>'<option>'+esc(n)+'</option>').join('')}}
+async function profileDetail(){let kind=document.querySelector('#profilekind').value,a=document.querySelector('#profilea').value,b=document.querySelector('#profileb').value;if(!a)return;let get=async n=>{let r=await fetch('/admin/profiles/'+kind+'/'+encodeURIComponent(n));if(!r.ok)throw Error(await r.text());return (await r.json()).data};try{let x=await get(a),y=b?await get(b):null;let out=y?{}:x;if(y)for(const k of new Set([...Object.keys(x),...Object.keys(y)]))if(JSON.stringify(x[k])!==JSON.stringify(y[k]))out[k]={left:x[k]??null,right:y[k]??null};document.querySelector('#profiledetail').textContent=JSON.stringify(out,null,2)}catch(e){document.querySelector('#profiledetail').textContent=e.message}}
+async function backupStatus(force=false){if(force)backupPinned=false;let r=await fetch('/admin/backups');if(r.ok)document.querySelector('#backup').textContent=JSON.stringify(await r.json(),null,2)}
+async function backupAction(action){if(action==='restore'&&!confirm('Restore archived files? Current matching paths will be replaced; credentials are not restored.'))return;backupPinned=action==='preview';let method=action==='preview'?'GET':'POST',path=action==='create'?'/admin/backups':'/admin/backups/'+action;let r=await fetch(path,{method,headers:{'Content-Type':'application/json'},body:method==='POST'?JSON.stringify({confirm:action==='restore'}):undefined});document.querySelector('#backup').textContent=r.ok?JSON.stringify(await r.json(),null,2):await r.text()}
 async function clean(scope){if(!confirm('Clear '+scope+'? Active jobs are preserved.'))return;let r=await fetch('/admin/cleanup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({scope})});document.querySelector('#cleanup').textContent=await r.text();load()}
 async function settings(){let r=await fetch('/admin/settings');if(!r.ok)return;let d=await r.json();let box=document.querySelector('#settings');box.innerHTML='';if(!d.editable){box.textContent='Set LANTERN_ENV_FILE to enable editing.';return}for(const [k,v] of Object.entries(d.values)){let row=document.createElement('div'),label=document.createElement('label'),input=document.createElement('input');label.textContent=k+' '+(v.secret&&v.configured?'(configured; leave blank to keep)':'');input.id='setting-'+k;input.type=v.secret?'password':'text';input.value=v.secret?'':v.value;row.append(label,input);box.append(row)}let b=document.createElement('button');b.textContent='Save (restart required)';b.onclick=async()=>{let values={};for(const [k,v] of Object.entries(d.values)){let value=document.querySelector('#setting-'+k).value;if(v.secret&&!value)continue;values[k]=value}let r=await fetch('/admin/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(values)});alert(r.ok?'Saved. Restart the proxy to apply.':await r.text())};box.append(b)}
-document.querySelector('#logout').onclick=async()=>{await fetch('/admin/logout',{method:'POST'});location.reload()};load();setInterval(()=>{if(!document.querySelector('#settings')?.children.length)load()},10000);
+document.querySelector('#logout').onclick=async()=>{await fetch('/admin/logout',{method:'POST'});location.reload()};load();setInterval(()=>{if(!document.querySelector('#settings')?.children.length&&!document.querySelector('#profilea')?.value&&!document.querySelector('#jobid')?.value&&!backupPinned)load()},10000);
 </script></body></html>"""

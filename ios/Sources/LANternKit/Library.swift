@@ -47,10 +47,11 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
     public var lastTotalLayers = 0
     public var estimatedSeconds: Int?
     public var firstLayerReview: String?
+    public var firstLayerPrompted = false
 
     enum CodingKeys: String, CodingKey {
         case id, date, title, source, sdPath, md5, thumbnail, filaments, plate, state, started, ended, progress, reason
-        case sequenceID, spoolIDs, deductedGrams, usageOverride, preset, mapping, printerID, cost, notes, uploadConfirmed, photos, modelID, quality, captures, lastTelemetry, recoveryNote, lastSent, requestSent, brokerAcknowledged, lastLayer, lastTotalLayers, estimatedSeconds, firstLayerReview
+        case sequenceID, spoolIDs, deductedGrams, usageOverride, preset, mapping, printerID, cost, notes, uploadConfirmed, photos, modelID, quality, captures, lastTelemetry, recoveryNote, lastSent, requestSent, brokerAcknowledged, lastLayer, lastTotalLayers, estimatedSeconds, firstLayerReview, firstLayerPrompted
     }
 
     public init(from decoder: Decoder) throws {
@@ -85,6 +86,7 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
         lastTotalLayers = try c.decodeIfPresent(Int.self, forKey: .lastTotalLayers) ?? 0
         estimatedSeconds = try c.decodeIfPresent(Int.self, forKey: .estimatedSeconds)
         firstLayerReview = try c.decodeIfPresent(String.self, forKey: .firstLayerReview)
+        firstLayerPrompted = try c.decodeIfPresent(Bool.self, forKey: .firstLayerPrompted) ?? false
     }
 
     public init(date: Date = Date(), title: String, source: String, sdPath: String, md5: String,
@@ -178,7 +180,7 @@ public struct PrintRecord: Codable, Identifiable, Hashable, Sendable {
         lastSent = nil; requestSent = false
         brokerAcknowledged = false
         lastLayer = 0; lastTotalLayers = 0
-        estimatedSeconds = nil; firstLayerReview = nil
+        estimatedSeconds = nil; firstLayerReview = nil; firstLayerPrompted = false
     }
 }
 

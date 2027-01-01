@@ -104,7 +104,7 @@ def diagnostics(serial: str = ""):
     return {"apns": apns.enabled(), "sandbox": config.APNS_SANDBOX,
             "start_tokens": len(apns.available_tokens("start", serial)), "update_tokens": len(apns.available_tokens("update", serial)),
             "monitor": any(p["serial"] == serial for p in config.printer_configs()) if serial else bool(config.printer_configs()),
-            "monitor_connected": connected, "monitor_error": error}
+            "monitor_connected": connected, "monitor_error": error, "push": apns.diagnostics(serial)}
 
 
 @app.get("/api/printer/telemetry", dependencies=[Depends(auth)])
@@ -250,7 +250,8 @@ def _view(job: jobs.Job):
     return {"id": job.id, "state": job.state, "error": job.error, "title": job.title, "filaments": job.filaments, "filament_info": job.filament_info, "cached": job.cached,
             "plate": job.plate, "prediction": job.summary.get("prediction", 0), "weight": job.summary.get("weight", 0),
             "warnings": job.summary.get("warnings", []), "outside": job.summary.get("outside", False),
-            "nozzle_diameter": job.summary.get("nozzle_diameter", ""), "bed_type": job.summary.get("bed_type", "")}
+            "nozzle_diameter": job.summary.get("nozzle_diameter", ""), "bed_type": job.summary.get("bed_type", ""),
+            "provenance": job.provenance}
 
 
 def _get(job_id: str) -> jobs.Job:

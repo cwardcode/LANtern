@@ -28,6 +28,7 @@ class Job:
     summary: dict = field(default_factory=dict)
     filament_info: list[dict] = field(default_factory=list)
     cached: bool = False
+    provenance: dict = field(default_factory=dict)
 
     @property
     def dir(self) -> Path:
@@ -67,7 +68,8 @@ def _prune(folder: Path, limit: int, count: int | None = None) -> None:
 def persist(job: Job) -> None:
     job.dir.mkdir(parents=True, exist_ok=True)
     data = {"id": job.id, "state": job.state, "error": job.error, "title": job.title, "filaments": job.filaments,
-            "plate": job.plate, "summary": job.summary, "filament_info": job.filament_info, "cached": job.cached}
+            "plate": job.plate, "summary": job.summary, "filament_info": job.filament_info, "cached": job.cached,
+            "provenance": job.provenance}
     target = job.dir / "manifest.json"
     tmp = job.dir / "manifest.tmp"
     tmp.write_text(json.dumps(data))
@@ -144,6 +146,10 @@ async def run(job: Job, provider: str | None, model_id: str, file_id: str, file_
     overrides = overrides or {}
     try:
         job.dir.mkdir(parents=True, exist_ok=True)
+        job.provenance = {"machine": machine, "process": process, "filaments": filaments, "overrides": overrides,
+                          "plate": plate, "arrange": arrange, "colors": colors or [],
+                          "custom_filament": custom_filament.get("name") if custom_filament else None}
+        persist(job)
         if src is None:
             job.state = "downloading"
             persist(job)
@@ -162,9 +168,11 @@ async def run(job: Job, provider: str | None, model_id: str, file_id: str, file_
             await _download(url, src, headers)
 
         if file_name.lower().endswith(".gcode.3mf") or _is_sliced(src):
+            job.provenance["source"] = "pre-sliced; requested profiles were not applied"
             job.result = job.dir / "result.gcode.3mf"
             shutil.copy(src, job.result)
         else:
+            job.provenance["source"] = "OrcaSlicer"
             cached = config.DATA_DIR / "cache" / f"{cache_key(src, machine, process, filaments, overrides, plate, arrange, colors, custom_filament)}.gcode.3mf"
             job.result = job.dir / "result.gcode.3mf"
             if cached.exists():

@@ -42,7 +42,9 @@ Keep port 8787 private. The default URL uses HTTP, so use HTTPS through a truste
 | **Printer monitors** | Configured printers and their names/serials. **Connected** is the proxy’s MQTT connection; **Fresh** means a relevant printer report arrived in the last 120 seconds. These are read-only indicators, not controls. |
 | **Marketplace providers** | Which providers are enabled, whether optional credentials are configured, and the most recent failure seen by the proxy. A blank failure is not proof that a marketplace works; a search must actually be attempted. |
 | **Notifications** / **Delivery status** | Which integrations are configured, plus the latest recorded result and timestamp for ntfy, Home Assistant and APNs. “No delivery recorded” means there is no retained event, not that delivery failed. APNs also reports whether sandbox mode is enabled. |
+| **Push diagnostics** | Per-printer APNs start/update token counts, registration, last Apple acceptance, failure and invalidation count, plus a redacted failure detail. Apple acceptance does not confirm that an iPhone displayed it. |
 | **Slicing jobs** | Up to 50 jobs with title, state, plate and error; filter by `queued`, `downloading`, `slicing`, `done` or `failed`. The list is not a live command interface. |
+| **Slicing profiles** | Browse machine, process and filament profiles. Select a second profile to compare changed settings. Job provenance shows the selected profiles, overrides and whether an input was already sliced. |
 | **Limits** | Effective slicer concurrency, maximum job count, and cache/journal/ZIP size limits. These reflect the running service; saved edits take effect after restart. |
 | **Service events** | The most recent 100 service, provider, monitor, configuration and cleanup events, plus notification delivery events. Events persist across restarts in `/data/admin-events.json`. |
 
@@ -79,7 +81,7 @@ Use **Maintenance → Clear failed jobs** or **Clear slice cache**; each asks fo
 
 ### Backup and restore
 
-The dashboard provides guidance; it does not download, upload or restore backups. For a consistent backup, stop the service on the Docker host first. The named volume is declared as `lantern-data`; Compose prefixes it with the project name (for example `lantern_lantern-data`). Confirm the name with `docker volume ls` and use it below:
+The dashboard can create and verify a server-side backup, preview its paths, and explicitly restore archived paths. The backup stays in `/data/backups`; it includes job manifests/results, journal JPEGs and service events, but excludes `admin.env`, printer certificate pins, APNs keys/tokens and their diagnostics. Restore replaces only archived paths and is blocked while slicing jobs are active. It does not restore host `.env` or phone data. For a full volume backup, stop the service on the Docker host first. The named volume is declared as `lantern-data`; Compose prefixes it with the project name (for example `lantern_lantern-data`). Confirm the name with `docker volume ls` and use it below:
 
 ```bash
 cd ~/lantern

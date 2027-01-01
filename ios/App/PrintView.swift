@@ -7,6 +7,7 @@ struct PrintView: View {
     @EnvironmentObject var store: AppStore
     let model: ModelSummary
     @State private var browsing = false
+    @State private var reprint: PrintRecord?
 
     static let materials = ["PLA", "PETG", "ABS", "ASA", "TPU"]
     var link: URL? { model.url.flatMap(URL.init) }
@@ -15,6 +16,13 @@ struct PrintView: View {
         ScrollView {
             VStack(spacing: 16) {
                 header
+                if let good = store.lastSuccessful(model: model) {
+                    Card(title: "Known-good print", icon: "checkmark.seal") {
+                        Text(good.date.formatted(date: .abbreviated, time: .omitted)).font(.caption)
+                        if let recipe = store.bundle(for: good)?.recipe, !recipe.isEmpty { Text(recipe) }
+                        Button("Print again") { reprint = good }.buttonStyle(.borderedProminent)
+                    }
+                }
                 if link != nil {
                     Button { browsing = true } label: {
                         Label("Download from website", systemImage: "square.and.arrow.down")
@@ -42,6 +50,7 @@ struct PrintView: View {
         .sheet(isPresented: $browsing) {
             if let link { ModelBrowserView(start: link, model: model) }
         }
+        .sheet(item: $reprint) { ReprintSheet(record: $0) }
     }
 
     var header: some View {
