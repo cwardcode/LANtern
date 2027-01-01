@@ -69,6 +69,11 @@ private struct FolderView: View {
 
     var body: some View {
         List {
+            if path == "/" {
+                if let folder = items.first(where: { $0.isDir && $0.name.lowercased().contains("timelapse") }) {
+                    NavigationLink("Timelapses", destination: FolderView(path: join(folder.name), title: "Timelapses"))
+                }
+            }
             if path == "/" || title.lowercased().contains("timelapse") {
                 Toggle("Timelapses only", isOn: $videosOnly)
             }
@@ -91,6 +96,7 @@ private struct FolderView: View {
                         }
                         .contextMenu {
                             Button("Download") { Task { await download(f) } }
+                            if f.name.lowercased().hasSuffix(".mp4") || f.name.lowercased().hasSuffix(".avi") { Button("Export video") { Task { await download(f) } } }
                             Button("Rename") { name = f.name; renaming = f }
                             Button("Delete", role: .destructive) { deleting = f }
                         }

@@ -14,10 +14,11 @@ struct PreflightView: View {
     var file = ""
 
     var checks: [PreflightCheck] {
-        PreflightCheck.checks(status: store.status, connected: store.connected,
+        PreflightCheck.combined(PreflightCheck.checks(status: store.status, connected: store.connected,
                               fresh: store.selectedPrinter.flatMap { store.snapshots[$0]?.fresh } == true,
                               plate: plate, selectedPlate: selectedPlate, slicedPlate: slicedPlate, nozzle: nozzle, outside: outside,
-                              usage: usage, mapping: mapping, inventory: store.scopedInventory)
+                              usage: usage, mapping: mapping, inventory: store.scopedInventory),
+                              mapping: MappingSafety.issues(usage, mapping: mapping, status: store.status))
     }
 
     var body: some View {
@@ -32,6 +33,7 @@ struct PreflightView: View {
             ForEach(checks) { check in
                 Label("\(check.title): \(check.detail)", systemImage: check.blocking ? "xmark.octagon" : "checkmark.circle")
                     .font(.caption).foregroundStyle(check.blocking ? .red : .secondary)
+                    .id("\(check.title):\(check.detail)")
             }
             ForEach(Array(usage.enumerated()), id: \.offset) { i, use in
                 let slot = mapping.indices.contains(i) ? mapping[i] : PrinterCommand.externalSpool
@@ -44,9 +46,6 @@ struct PreflightView: View {
                     Text(remaining.map { $0 < 0 ? "\(Int(ceil(-$0))) g short · estimate" : "After print: \(Int($0)) g estimated" } ?? "Remaining grams unknown")
                         .font(.caption).foregroundStyle(remaining.map { $0 <= 0 } == true ? .orange : .secondary)
                 }
-            }
-            if MappingSafety.blocking(MappingSafety.issues(usage, mapping: mapping, status: store.status)) {
-                Label("Resolve filament blockers before starting.", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
             }
         }
     }

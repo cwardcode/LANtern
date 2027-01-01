@@ -8,6 +8,7 @@ struct DiagnosticsView: View {
     @State private var busy = false
     @State private var bundle = false
     @State private var document: BackupFile?
+    @State private var connectionHint = ""
 
     var body: some View {
         Form {
@@ -23,12 +24,13 @@ struct DiagnosticsView: View {
                     if let url = URL(string: store.proxyURL) { data["proxyHost"] = url.host ?? "" }
                     if let encoded = try? JSONSerialization.data(withJSONObject: data, options: .prettyPrinted) { document = BackupFile(data: encoded); bundle = true }
                 }
-                Section("Connection paths") {
+            }
+            Section("Connection paths") {
                     LabeledContent("Phone → printer MQTT", value: store.connected ? (store.selectedPrinter.flatMap { store.snapshots[$0]?.fresh } == true ? "Connected, fresh" : "Connected, stale") : "Offline")
                     LabeledContent("Phone → proxy", value: store.serviceFailures["Proxy"] ?? (store.serviceChecks["Proxy"] != nil ? "Reachable" : "Not checked"))
                     LabeledContent("Proxy → camera", value: store.serviceFailures["Camera"] ?? (store.serviceChecks["Camera"] != nil ? "Frame received" : "Not checked"))
                     Text("Camera checks read a frame only. No movement, heating or print command is sent.").font(.caption).foregroundStyle(.secondary)
-                }
+                    if !connectionHint.isEmpty { Text(connectionHint).font(.footnote).foregroundStyle(.orange) }
             }
             Section("Hardware verification") {
                 NavigationLink("Supervised hardware checklist") { HardwareChecklistView() }
@@ -70,6 +72,8 @@ struct DiagnosticsView: View {
         if snapshot?.connected == true && snapshot?.fresh == true { results.append("Printer MQTT: connected, recent status") }
         else if snapshot?.connected == true { results.append("Printer MQTT: connected, but status is stale; check printer reports") }
         else { results.append("Printer MQTT: offline; check IP, access code and LAN-only/Developer Mode") }
+        connectionHint = snapshot?.connected != true ? "Phone cannot reach printer MQTT. Check local network, IP and access code." :
+            snapshot?.fresh != true ? "Printer MQTT connected but stale. Check printer reports; no command is sent by this screen." : ""
         do {
             _ = try await proxy.printerFiles(printerIP: ip, accessCode: code)
             store.checkService("SD card", success: true)

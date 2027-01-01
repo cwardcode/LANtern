@@ -224,8 +224,12 @@ struct ReprintSheet: View {
 /// Plays a timelapse video from the printer's SD card via the proxy.
 struct VideoSheet: View {
     let url: URL
+    @Environment(\.dismiss) private var dismiss
     var body: some View {
-        VideoPlayer(player: AVPlayer(url: url)).ignoresSafeArea()
+        NavigationStack {
+            VideoPlayer(player: AVPlayer(url: url)).ignoresSafeArea()
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+        }
     }
 }
 

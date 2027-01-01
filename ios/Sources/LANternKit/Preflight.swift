@@ -11,6 +11,10 @@ public struct PreflightCheck: Identifiable, Equatable, Sendable {
          "Blockers: \(checks.filter(\.blocking).count)", "Warnings: \(checks.filter { !$0.blocking }.count)"]
     }
 
+    public static func combined(_ checks: [Self], mapping: [String]) -> [Self] {
+        checks + mapping.map { .init(title: "Filament mapping", detail: $0, blocking: MappingSafety.blocking([$0])) }
+    }
+
     public static func checks(status: PrinterStatus, connected: Bool, fresh: Bool, plate: Int, selectedPlate: String,
                               slicedPlate: String?, nozzle: String?, outside: Bool, usage: [FilamentUse],
                               mapping: [Int], inventory: Inventory) -> [Self] {

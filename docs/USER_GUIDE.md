@@ -84,6 +84,9 @@ LANtern supports VoiceOver labels for primary actions, text-based states alongsi
 - **History filters:** search print titles/notes and filter outcome, material, spool, date or printer.
 - **Preset conflicts:** applying a saved preset shows settings that differ from current choices; printer/nozzle incompatibility is separately warned.
 - **Read-only diagnostics:** shows phone-to-printer MQTT, phone-to-proxy and proxy-to-camera separately; camera checks read a frame and do not send printer commands.
+- **Failure evidence:** History → Why? combines the recorded printer timeline with notes and camera captures for that attempt.
+- **Known-good comparisons:** select a finished attempt as baseline; comparison highlights changed preset values.
+- **Timelapses:** Files → SD card → Timelapses opens the folder directly when found; videos can be exported from the context menu.
 - **Printer timeline:** dashboard menu → **Printer timeline** shows local state transitions, reconnects, HMS events and manual notes.
 - **AMS trends:** Filament → **Trends** charts humidity and temperature from reports received by the phone. It does not request extra printer commands.
 - **Dashboard:** dashboard menu → **Customize dashboard** hides or reorders cards for the selected printer.

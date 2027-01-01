@@ -131,6 +131,6 @@ public enum Runout {
             }
 
             public static func blocking(_ issues: [String]) -> Bool {
-                issues.contains { $0.contains("choose a slot") || $0.contains("unavailable") || $0.contains("empty") || $0.contains("required") || $0.contains("0%") }
+                issues.contains { $0.contains("choose a slot") || $0.contains("unavailable") || $0.contains("empty") || $0.contains("required") || $0.contains("reports 0%") }
             }
 }

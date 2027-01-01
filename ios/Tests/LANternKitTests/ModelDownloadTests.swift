@@ -91,4 +91,11 @@ final class ModelDownloadTests: XCTestCase {
         let b = PrintPreset(name: "B", material: "PETG", filament: "PETG", layerHeight: 0.3)
         XCTAssertTrue(a.conflicts(with: b).contains { $0.contains("Layer height") })
     }
+
+    func testPreflightCombinesMappingWarningsWithoutHidingBlockers() {
+        let checks = PreflightCheck.combined([], mapping: ["Filament 1: selected AMS slot is empty.", "Filament 2: selected AMS slot is low (10%)."])
+        XCTAssertEqual(checks.count, 2)
+        XCTAssertTrue(checks[0].blocking)
+        XCTAssertFalse(checks[1].blocking)
+    }
 }
