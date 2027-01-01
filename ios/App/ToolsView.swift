@@ -18,6 +18,12 @@ struct ToolsView: View {
         store.connected && store.hasPrinterStatus && ["IDLE", "FINISH"].contains(store.status.gcodeState)
     }
 
+    var calibrationNames: String {
+        let choices: [(PrinterCommand.Calibration, String)] = [(.bedLeveling, "Bed leveling"), (.vibration, "Vibration compensation"),
+                                                               (.motorNoise, "Motor noise cancellation"), (.lidar, "Lidar")]
+        return choices.filter { calibration.contains($0.0) }.map(\.1).joined(separator: ", ")
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -75,9 +81,7 @@ struct ToolsView: View {
                                 titleVisibility: .visible) {
                 Button("Run") {
                     if store.send(PrinterCommand.calibrate(calibration)) {
-                        let names = [(.bedLeveling, "Bed leveling"), (.vibration, "Vibration compensation"), (.motorNoise, "Motor noise cancellation"), (.lidar, "Lidar")]
-                            .filter { calibration.contains($0.0) }.map(\.1).joined(separator: ", ")
-                        store.recordCalibration(names, result: "Request sent; not confirmed")
+                        store.recordCalibration(calibrationNames, result: "Request sent; not confirmed")
                     }
                 }
             }
