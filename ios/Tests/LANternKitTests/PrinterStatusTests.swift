@@ -2,6 +2,21 @@ import XCTest
 @testable import LANternKit
 
 final class PrinterStatusTests: XCTestCase {
+    func testIdleDoesNotShowPreviousJobProgress() {
+        var status = PrinterStatus()
+        status.apply(report: ["print": ["gcode_state": "FINISH", "mc_percent": 100, "subtask_name": "Cube", "layer_num": 20, "total_layer_num": 20]])
+        XCTAssertEqual(status.displayedPercent, 100)
+        status.apply(report: ["print": ["gcode_state": "IDLE"]])
+        XCTAssertNil(status.displayedPercent)
+        XCTAssertEqual(status.percent, 0)
+        XCTAssertEqual(status.layer, 0)
+        XCTAssertEqual(status.totalLayers, 0)
+        XCTAssertEqual(status.jobName, "")
+        status.apply(report: ["print": ["gcode_state": "RUNNING", "mc_percent": 35, "subtask_name": "New"]])
+        XCTAssertEqual(status.displayedPercent, 35)
+        status.apply(report: ["print": ["gcode_state": "PAUSE"]])
+        XCTAssertEqual(status.displayedPercent, 35)
+    }
     func testPrinterTopicValidationAndTelemetryAges() {
         XCTAssertEqual(PrinterTopic.serial("device/ABC-123/report"), "ABC-123")
         XCTAssertNil(PrinterTopic.serial("device/+/report"))

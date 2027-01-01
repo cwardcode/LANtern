@@ -46,22 +46,23 @@ extension View {
 }
 
 struct ProgressRing: View {
-    var value: Double  // 0...1
+    var value: Double?  // 0...1; nil means no active job
     var tint: Color
 
     var body: some View {
+        let progress = max(0, min(1, value ?? 0))
         ZStack {
             Circle().stroke(tint.opacity(0.15), lineWidth: 14)
             Circle()
-                .trim(from: 0, to: value)
+                .trim(from: 0, to: progress)
                 .stroke(tint, style: StrokeStyle(lineWidth: 14, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-                .animation(.easeInOut(duration: 0.6), value: value)
+                .animation(.easeInOut(duration: 0.6), value: progress)
             VStack(spacing: 0) {
-                Text("\(Int(value * 100))%").font(.largeTitle.weight(.bold))
+                Text(value == nil ? "—" : "\(Int(progress * 100))%").font(.largeTitle.weight(.bold))
                     .contentTransition(.numericText())
                     .minimumScaleFactor(0.6)
-                    .accessibilityLabel("\(Int(value * 100)) percent")
+                    .accessibilityLabel(value == nil ? "No active job" : "\(Int(progress * 100)) percent")
             }
         }
     }

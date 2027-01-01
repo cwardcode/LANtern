@@ -135,6 +135,13 @@ public struct PrinterStatus: Equatable, Sendable {
 
     public var isPrinting: Bool { ["RUNNING", "PREPARE"].contains(gcodeState) }
     public var isPaused: Bool { gcodeState == "PAUSE" }
+    public var hasActiveJob: Bool { isPrinting || isPaused }
+    public var displayedPercent: Int? {
+        if hasActiveJob { return min(100, max(0, percent)) }
+        if gcodeState == "FINISH" { return 100 }
+        if gcodeState == "FAILED" && !jobName.isEmpty { return min(100, max(0, percent)) }
+        return nil
+    }
     public var recoveryHint: String? {
         switch stage {
         case 6: return "Filament ran out. Check the spool and AMS path before resuming."
@@ -169,7 +176,15 @@ public struct PrinterStatus: Equatable, Sendable {
             if let value = upgrade["status"] as? String { upgradeStatus = value }
             if let value = Self.int(upgrade["progress"]) { upgradeProgress = value }
         }
-        if let v = p["gcode_state"] as? String { gcodeState = v }
+        if let v = p["gcode_state"] as? String {
+            if v == "IDLE" && gcodeState != "IDLE" {
+                percent = 0; remainingMinutes = 0; layer = 0; totalLayers = 0; jobName = ""
+            }
+            if (v == "PREPARE" || v == "RUNNING") && gcodeState != v && gcodeState != "PAUSE" {
+                if let name = p["subtask_name"] as? String, !name.isEmpty, name != jobName { percent = 0; layer = 0; totalLayers = 0 }
+            }
+            gcodeState = v
+        }
         if let flags = p["fun2"] as? String, let value = Int(flags, radix: 16) { remoteDrying = value & (1 << 5) != 0 }
         if let v = p["version"] as? String { firmware = v }
         if let v = p["firmware"] as? String { firmware = v }
