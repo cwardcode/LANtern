@@ -138,7 +138,7 @@ public struct PrinterStatus: Equatable, Sendable {
     public var hasActiveJob: Bool { isPrinting || isPaused }
     public var displayedPercent: Int? {
         if hasActiveJob { return min(100, max(0, percent)) }
-        if gcodeState == "FINISH" { return 100 }
+        if gcodeState == "FINISH" && !jobName.isEmpty { return 100 }
         if gcodeState == "FAILED" && !jobName.isEmpty { return min(100, max(0, percent)) }
         return nil
     }

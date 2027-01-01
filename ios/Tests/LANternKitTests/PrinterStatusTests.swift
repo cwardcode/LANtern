@@ -17,6 +17,16 @@ final class PrinterStatusTests: XCTestCase {
         status.apply(report: ["print": ["gcode_state": "PAUSE"]])
         XCTAssertEqual(status.displayedPercent, 35)
     }
+
+    func testFinishedWithoutJobNameDoesNotDisplay100() {
+        var status = PrinterStatus()
+        status.apply(report: ["print": ["gcode_state": "FINISH", "mc_percent": 100, "subtask_name": ""]])
+        XCTAssertNil(status.displayedPercent)
+        status.apply(report: ["print": ["subtask_name": "Cube"]])
+        XCTAssertEqual(status.displayedPercent, 100)
+        status.apply(report: ["print": ["subtask_name": ""]])
+        XCTAssertNil(status.displayedPercent)
+    }
     func testPrinterTopicValidationAndTelemetryAges() {
         XCTAssertEqual(PrinterTopic.serial("device/ABC-123/report"), "ABC-123")
         XCTAssertNil(PrinterTopic.serial("device/+/report"))

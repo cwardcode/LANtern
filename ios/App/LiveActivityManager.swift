@@ -44,7 +44,7 @@ final class LiveActivityManager {
 
     func update(_ s: PrinterStatus, serial: String, name: String) {
         writeSnapshot(s)
-        let state = PrintActivityAttributes.ContentState(percent: s.percent, remainingMinutes: s.remainingMinutes,
+        let state = PrintActivityAttributes.ContentState(percent: s.displayedPercent ?? 0, remainingMinutes: s.remainingMinutes,
                                                          state: s.gcodeState, layer: s.layer, totalLayers: s.totalLayers)
         let live = PrintActivity.activities.filter { ($0.activityState == .active || $0.activityState == .stale) &&
             ($0.attributes.printerSerial == serial || $0.attributes.printerSerial == nil) }
@@ -69,7 +69,7 @@ final class LiveActivityManager {
     }
 
     private func writeSnapshot(_ s: PrinterStatus) {
-        let snap = WidgetSnapshot(state: s.gcodeState, jobName: s.jobName, percent: s.percent,
+        let snap = WidgetSnapshot(state: s.gcodeState, jobName: s.jobName, percent: s.displayedPercent ?? 0,
                                   remainingMinutes: s.remainingMinutes, nozzle: s.nozzle, bed: s.bed, updated: Date())
         guard let d = UserDefaults(suiteName: WidgetSnapshot.groupID()),
               let data = try? JSONEncoder().encode(snap) else { return }

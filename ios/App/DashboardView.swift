@@ -201,7 +201,7 @@ struct DashboardView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(s.jobName.isEmpty ? "No active job" : s.jobName).font(.headline).lineLimit(2)
                     if let stage = s.stageName { Text(stage).font(.subheadline.weight(.semibold)).foregroundStyle(stateColor) }
-                    if s.hasActiveJob || s.gcodeState == "FINISH" || s.gcodeState == "FAILED" && !s.jobName.isEmpty {
+                    if s.hasActiveJob || s.gcodeState == "FINISH" && !s.jobName.isEmpty || s.gcodeState == "FAILED" && !s.jobName.isEmpty {
                         Label(remaining, systemImage: "clock").font(.subheadline).foregroundStyle(.secondary)
                         if s.totalLayers > 0 {
                             Label("Layer \(s.layer) of \(s.totalLayers)", systemImage: "square.3.layers.3d")
